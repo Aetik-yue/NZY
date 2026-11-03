@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../data/models/album_photo.dart';
 import '../../../../data/providers/data_providers.dart';
+import '../../../../data/repositories/album_repository.dart';
 import '../../../../data/sync/sync_providers.dart';
 import '../../../../shared/widgets/app_snackbar.dart';
 import '../../../../shared/widgets/confirm_dialog.dart';
@@ -104,6 +106,44 @@ class _PhotoViewerState extends ConsumerState<PhotoViewer> {
     super.dispose();
   }
 
+  /// 待清理孤儿文件的定时器（按文件路径，进程内共享）
+  ///
+  /// 用静态表而非实例字段：查看器可能关闭后重开，同一路径的旧清理任务
+  /// 必须能被后续的删除/撤销取消或替换，否则过期任务会误删仍处于
+  /// 撤销窗口（已恢复但再次删除）的文件。
+  static final Map<String, Timer> _orphanCleanupTimers = {};
+
+  /// 调度孤立图片文件清理
+  ///
+  /// [AppSnackbar.showUndo] 的撤销窗口为 4 秒，这里等 8 秒后复查：
+  /// 若期间用户点了撤销，记录已重新写回数据库（撤销会取消本任务），
+  /// 或该路径仍被引用，则保留文件；否则删除，避免 photos/ 长期累积孤儿文件。
+  /// 同一路径重复调度时以后一次删除为准（先取消旧任务）。
+  void _scheduleOrphanFileCleanup(AlbumRepository repo, String filePath) {
+    _cancelOrphanFileCleanup(filePath);
+    _orphanCleanupTimers[filePath] = Timer(const Duration(seconds: 8), () {
+      _orphanCleanupTimers.remove(filePath);
+      unawaited(_cleanupOrphanFile(repo, filePath));
+    });
+  }
+
+  static void _cancelOrphanFileCleanup(String filePath) {
+    _orphanCleanupTimers.remove(filePath)?.cancel();
+  }
+
+  Future<void> _cleanupOrphanFile(AlbumRepository repo, String filePath) async {
+    try {
+      if (await repo.filePathInUse(filePath)) return;
+      final file = File(filePath);
+      if (file.existsSync()) {
+        await file.delete();
+        debugPrint('[PhotoViewer] 已清理孤立照片文件');
+      }
+    } catch (e) {
+      debugPrint('[PhotoViewer] 清理孤立照片文件失败: $e');
+    }
+  }
+
   void _toggleAppBar() {
     setState(() => _showAppBar = !_showAppBar);
   }
@@ -148,12 +188,22 @@ class _PhotoViewerState extends ConsumerState<PhotoViewer> {
     // 通知父组件删除成功（在修改本地状态前）
     widget.onDelete?.call(photo);
 
+    // 清理调度不依赖 BuildContext，必须在 mounted 检查之前执行：
+    // 若用户在等待云端删除（最长约 15s）期间关闭查看器，mounted 为 false，
+    // 放在检查之后会导致清理被跳过、本地文件永久残留。
+    final filePath = photo.filePath;
+    if (filePath != null) {
+      _scheduleOrphanFileCleanup(repo, filePath);
+    }
+
     if (!mounted) return;
-    // 删除仅移除数据库记录；图片文件保存在应用文档目录，撤销时恢复记录
-    // 即可还原照片。后续可在明确不撤销后异步清理孤立文件。
+    // 删除仅移除数据库记录；图片文件保存在应用文档目录，撤销窗口内
+    // 恢复记录即可还原照片；窗口过后由清理任务删除。
     // 注：撤销只恢复数据库（相册网格经流刷新可见），查看器本地列表
     // 不恢复——删除动作本身已从查看器移除该项，属预期行为。
     AppSnackbar.showUndo(context, '已删除照片', () async {
+      // 撤销：取消本次删除的清理任务，避免恢复后的文件被误删
+      if (filePath != null) _cancelOrphanFileCleanup(filePath);
       if (cloudId != null) {
         syncEngine.restoreDeleted(cloudId);
       }

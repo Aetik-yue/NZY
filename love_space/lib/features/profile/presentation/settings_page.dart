@@ -123,7 +123,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       settings
         ..partner1Name = name1
         ..partner2Name = name2
-        ..togetherSince = _togetherSince ?? DateTime.now()
+        // 未选择日期时保持未设置（null），由用户主动填写真实起始日
+        ..togetherSince = _togetherSince
         ..profileCoverPath = _profileCoverPath
         ..hideDaysTogether = _hideDays;
       await repository.save(settings);

@@ -88,28 +88,48 @@ class PomodoroTimerController extends Notifier<PomodoroTimerState> {
 
   /// 开始/恢复计时
   ///
-  /// - idle：开始新一轮专注（remainingSec 重置为 focusMin*60，tag 更新）
-  /// - paused：从剩余时间恢复（endTime 重设为 now+remaining）
   /// - running：已在计时，直接返回不重复启动
+  /// - paused：从剩余时间恢复（endTime 重设为 now+remaining）
+  /// - idle + 休息阶段：开始这段待进行的休息
+  ///   （focus 完成后 autoStartBreak=false 的状态，界面显示的休息倒计时）
+  /// - idle + 专注阶段：开始新一轮专注（remainingSec 重置为 focusMin*60，
+  ///   tag 显式更新——传 null 即清空上一轮标签，而不是沿用）
   void start({String? tag}) {
     if (state.status == TimerStatus.running) return;
 
+    // paused：从剩余时间恢复（focus/break 通用，保留 currentTag）
+    if (state.status == TimerStatus.paused) {
+      state = state.copyWith(
+        status: TimerStatus.running,
+        endTime: _currentTime.add(Duration(seconds: state.remainingSec)),
+      );
+      _startTimer();
+      return;
+    }
+
+    // idle + 休息阶段：开始休息，而不是重置为新一轮专注
+    if (state.phase != FocusPhase.focus) {
+      state = state.copyWith(
+        status: TimerStatus.running,
+        endTime: _currentTime.add(Duration(seconds: state.remainingSec)),
+      );
+      _startTimer();
+      return;
+    }
+
+    // idle + 专注阶段：新一轮专注。
+    // 直接构造新状态而非 copyWith——copyWith 的 currentTag 用 ?? 保留旧值，
+    // 会导致上一轮的标签无法通过传 null 清空。
     final settings = ref.read(pomodoroSettingsProvider).valueOrNull;
     final focusMin = settings?.focusMin ?? 25;
-
-    if (state.status == TimerStatus.idle) {
-      // 新一轮专注
-      state = state.copyWith(
-        phase: FocusPhase.focus,
-        status: TimerStatus.running,
-        currentTag: tag,
-        remainingSec: focusMin * 60,
-      );
-    }
-    // idle（已设 remainingSec）或 paused（保留 remainingSec）-> running
-    state = state.copyWith(
+    final remainingSec = focusMin * 60;
+    state = PomodoroTimerState(
+      phase: FocusPhase.focus,
       status: TimerStatus.running,
-      endTime: _currentTime.add(Duration(seconds: state.remainingSec)),
+      endTime: _currentTime.add(Duration(seconds: remainingSec)),
+      remainingSec: remainingSec,
+      completedFocusCount: state.completedFocusCount,
+      currentTag: tag,
     );
     _startTimer();
   }

@@ -3,10 +3,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_text_styles.dart';
-import '../../../core/constants/seed_data.dart';
 import '../../../data/providers/data_providers.dart';
 import '../models/daily_fortune.dart';
 import 'widgets/daily_fortune_widgets.dart';
+
+/// 未设置昵称时的通用称呼（与恋爱测试页保持一致）
+const _fallbackFirst = '我';
+const _fallbackSecond = 'TA';
+
+String _displayName(String? name, String fallback) =>
+    (name == null || name.trim().isEmpty) ? fallback : name.trim();
 
 /// 每对情侣每天固定一签的离线缘分签页面。
 class DailyFortunePage extends ConsumerStatefulWidget {
@@ -59,8 +65,8 @@ class _DailyFortunePageState extends ConsumerState<DailyFortunePage>
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(appSettingsProvider).valueOrNull;
-    final firstName = settings?.partner1Name ?? Seed.partner1Name;
-    final secondName = settings?.partner2Name ?? Seed.partner2Name;
+    final firstName = _displayName(settings?.partner1Name, _fallbackFirst);
+    final secondName = _displayName(settings?.partner2Name, _fallbackSecond);
     final now = DateTime.now();
     final draw = drawDailyFortune(now, '$firstName|$secondName');
 

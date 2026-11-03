@@ -191,39 +191,59 @@ class PomodoroPhaseCard extends StatelessWidget {
 }
 
 /// 控制按钮区：大圆按钮（开始/继续/暂停）+ 放弃（仅非 idle）
+/// + 跳过休息（待休息的 idle 状态，不想休息时可直接进入下一轮专注）
 class PomodoroControls extends StatelessWidget {
   final TimerStatus status;
+
+  /// 当前阶段（idle 时用于判断是否展示「跳过休息」）
+  final FocusPhase phase;
   final VoidCallback onToggle;
   final VoidCallback onAbort;
+  final VoidCallback? onSkip;
 
   const PomodoroControls({
     super.key,
     required this.status,
+    required this.phase,
     required this.onToggle,
     required this.onAbort,
+    this.onSkip,
   });
 
   @override
   Widget build(BuildContext context) {
     final isRunning = status == TimerStatus.running;
     final icon = isRunning ? Icons.pause_rounded : Icons.play_arrow_rounded;
+    // 待休息的 idle：左侧提供「跳过休息」；非 idle：放弃；专注 idle：占位
+    final leftAction = status != TimerStatus.idle
+        ? _LeftAction.abort
+        : (phase != FocusPhase.focus ? _LeftAction.skip : _LeftAction.none);
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        // 左：放弃（仅非 idle），固定宽度占位保持大按钮居中
+        // 左：放弃 / 跳过休息，固定宽度占位保持大按钮居中
         SizedBox(
           width: 64,
-          child: status != TimerStatus.idle
-              ? TextButton(
-                  onPressed: onAbort,
-                  child: Text(
-                    '放弃',
-                    style: AppTextStyles.bodySmall
-                        .copyWith(color: AppColors.textTertiary),
-                  ),
-                )
-              : const SizedBox.shrink(),
+          child: switch (leftAction) {
+            _LeftAction.abort => TextButton(
+                onPressed: onAbort,
+                child: Text(
+                  '放弃',
+                  style: AppTextStyles.bodySmall
+                      .copyWith(color: AppColors.textTertiary),
+                ),
+              ),
+            _LeftAction.skip => TextButton(
+                onPressed: onSkip,
+                child: Text(
+                  '跳过休息',
+                  style: AppTextStyles.bodySmall
+                      .copyWith(color: AppColors.textTertiary),
+                ),
+              ),
+            _LeftAction.none => const SizedBox.shrink(),
+          },
         ),
         const SizedBox(width: 8),
         GestureDetector(
@@ -253,6 +273,9 @@ class PomodoroControls extends StatelessWidget {
     );
   }
 }
+
+/// 左侧动作槽位
+enum _LeftAction { none, abort, skip }
 
 /// 今日专注摘要（时长 + 次数）
 class PomodoroTodaySummary extends StatelessWidget {

@@ -75,9 +75,14 @@ class _AddNovelSheetState extends ConsumerState<AddNovelSheet> {
   }
 
   /// 浏览分类小说
+  ///
+  /// 页码推进在请求前完成、失败时回退，避免「加载更多」重复抓取同一页
+  /// 导致列表出现整页重复书籍且后续页码整体偏移。
   Future<void> _browseCategory({bool loadMore = false}) async {
     if (_isBrowsing) return;
     if (loadMore && !_hasMore) return;
+
+    if (loadMore) _categoryPage++;
 
     setState(() {
       _isBrowsing = true;
@@ -94,13 +99,18 @@ class _AddNovelSheetState extends ConsumerState<AddNovelSheet> {
           );
       if (!mounted) return;
       setState(() {
-        _categoryBooks = [..._categoryBooks, ...books];
+        // 按链接去重后再追加，防御源站分页偶发重叠
+        final seen = _categoryBooks.map((b) => b.url).toSet();
+        _categoryBooks = [
+          ..._categoryBooks,
+          ...books.where((b) => !seen.contains(b.url)),
+        ];
         _isBrowsing = false;
         _hasMore = books.isNotEmpty && books.length >= 10;
-        if (loadMore) _categoryPage++;
       });
     } catch (e) {
       debugPrint('[AddNovelSheet] 分类浏览失败: $e');
+      if (loadMore) _categoryPage--; // 请求失败，回退页码供重试
       if (!mounted) return;
       setState(() => _isBrowsing = false);
       AppSnackbar.show(context, '分类加载失败，请重试');
@@ -145,6 +155,10 @@ class _AddNovelSheetState extends ConsumerState<AddNovelSheet> {
     required String title,
   }) async {
     if (_isAdding) return;
+
+    // 每次添加都是独立流程，清掉上一次可能残留的去重命中，
+    // 否则一旦某次命中「已在书架」，之后所有成功添加都会误走重复分支
+    _duplicateNovel = null;
 
     setState(() => _isAdding = true);
 

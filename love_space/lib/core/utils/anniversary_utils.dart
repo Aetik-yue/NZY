@@ -41,10 +41,10 @@ class AnniversaryUtils {
   static int daysUntil(DateTime date, DateTime from) {
     final today = DateTime(from.year, from.month, from.day);
     // 今年这一次（月日）
-    var thisYear = DateTime(today.year, date.month, date.day);
+    var thisYear = _occurrenceIn(date, today.year);
     if (thisYear.isBefore(today)) {
       // 今年已过，算到明年
-      thisYear = DateTime(today.year + 1, date.month, date.day);
+      thisYear = _occurrenceIn(date, today.year + 1);
     }
     return thisYear.difference(today).inDays;
   }
@@ -57,12 +57,27 @@ class AnniversaryUtils {
     final d = DateTime(date.year, date.month, date.day);
     var years = today.year - d.year;
     // 今年纪念日尚未到，周年数减 1（即“第 N 周年”未达成，正在奔向它）
-    final thisYear = DateTime(today.year, d.month, d.day);
+    final thisYear = _occurrenceIn(d, today.year);
     if (thisYear.isAfter(today)) {
       years -= 1;
     }
     return years >= 0 ? years : null;
   }
+
+  /// 纪念日在 [year] 年的落点
+  ///
+  /// 2 月 29 日在非闰年回退到 2 月 28 日——直接 DateTime(year, 2, 29) 会
+  /// 溢出成 3 月 1 日，导致倒数偏移一天。
+  static DateTime _occurrenceIn(DateTime date, int year) {
+    final day =
+        date.month == DateTime.february && date.day == 29 && !_isLeapYear(year)
+            ? 28
+            : date.day;
+    return DateTime(year, date.month, day);
+  }
+
+  static bool _isLeapYear(int year) =>
+      year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
 
   /// 格式化剩余文案：今天 / 明天 / 还有 N 天
   static String countdownText(int days) {

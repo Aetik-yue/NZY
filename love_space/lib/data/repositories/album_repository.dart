@@ -33,6 +33,13 @@ class AlbumRepository {
           .sortByDateDesc()
           .watch(fireImmediately: true);
 
+  /// 是否仍有照片记录引用给定的本地文件路径
+  ///
+  /// 用于删除照片后的孤立文件清理判定：撤销恢复记录后该路径仍在使用中，
+  /// 不应删除文件。
+  Future<bool> filePathInUse(String filePath) async =>
+      await _isar.albumPhotos.filter().filePathEqualTo(filePath).count() > 0;
+
   /// 编辑照片
   Future<void> update(AlbumPhoto photo) => _isar.writeTxn(() async {
         photo.updatedAt = DateTime.now();

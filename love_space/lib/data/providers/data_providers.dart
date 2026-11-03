@@ -24,7 +24,6 @@ import '../../core/utils/date_utils.dart';
 import '../../core/utils/streak.dart';
 import '../../core/utils/tag_utils.dart';
 import '../../core/utils/anniversary_utils.dart';
-import '../../core/constants/seed_data.dart';
 import '../models/wish.dart';
 import '../models/timeline_event.dart';
 import '../models/app_settings.dart';
@@ -134,14 +133,13 @@ final greetingProvider = Provider<String>((ref) {
       Greeting.now();
 });
 
-/// 在一起天数（第 1 天起，边界归一化）
+/// 在一起天数（第 1 天起，边界归一化）；未设置起始日期时返回 null
 ///
-/// - 设置缺失：取种子默认起始日（正常启动后种子必然存在）
 /// - 起始日当天：第 1 天
 /// - togetherSince 在未来：返回 0（不显示负数）
-final daysTogetherProvider = Provider<int>((ref) {
-  final settings = ref.watch(appSettingsProvider).valueOrNull;
-  final since = settings?.togetherSince ?? Seed.togetherSince;
+final daysTogetherProvider = Provider<int?>((ref) {
+  final since = ref.watch(appSettingsProvider).valueOrNull?.togetherSince;
+  if (since == null) return null;
   final days = DateUtilsX.daysBetween(DateUtilsX.today(), since);
   if (days < 0) return 0;
   return days + 1;
@@ -392,8 +390,8 @@ final memoDoneFilterProvider =
 ///
 /// 搜索词先 trim（避免尾随空格搜不到）；标签按独立标签精确匹配
 /// （选「旅行」不会误命中「#旅行计划」）。
-/// 排序规则：未完成在前、已完成沉底；同状态内按优先级
-/// （high>medium>low>none）+ 截止日期（近在前，无截止在后）；
+/// 排序规则：未完成在前、已完成沉底；同状态内置顶项浮到最前，
+/// 再按优先级（high>medium>low>none）+ 截止日期（近在前，无截止在后）；
 /// 最后按创建时间降序兜底。
 final filteredMemosProvider = Provider<List<Memo>>((ref) {
   final memos = ref.watch(memosProvider).valueOrNull ?? [];
@@ -414,21 +412,24 @@ final filteredMemosProvider = Provider<List<Memo>>((ref) {
     return true;
   }).toList();
 
-  // 排序：未完成在前、已完成沉底；同状态内按优先级 + 截止日期 + 创建时间
+  // 排序：未完成在前、已完成沉底；同状态内置顶在前，
+  // 再按优先级 + 截止日期 + 创建时间
   result.sort((a, b) {
     // 1. 未完成在前
     if (a.done != b.done) return a.done ? 1 : -1;
-    // 2. 优先级（high>medium>low>none）
+    // 2. 置顶在前（与 Memo.isPinned 的语义一致，置顶项浮到列表最前）
+    if (a.isPinned != b.isPinned) return a.isPinned ? -1 : 1;
+    // 3. 优先级（high>medium>low>none）
     final aPri = _priorityWeight(a.priority);
     final bPri = _priorityWeight(b.priority);
     if (aPri != bPri) return bPri - aPri;
-    // 3. 截止日期（近在前，无截止在后）
+    // 4. 截止日期（近在前，无截止在后）
     final aDue = a.dueDate;
     final bDue = b.dueDate;
     if (aDue != null && bDue != null) return aDue.compareTo(bDue);
     if (aDue != null && bDue == null) return -1;
     if (aDue == null && bDue != null) return 1;
-    // 4. 创建时间降序（保留原序兜底）
+    // 5. 创建时间降序（保留原序兜底）
     return b.createdAt.compareTo(a.createdAt);
   });
 

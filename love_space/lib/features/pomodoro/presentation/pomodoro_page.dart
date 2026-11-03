@@ -110,8 +110,10 @@ class _PomodoroPageState extends ConsumerState<PomodoroPage>
               const SizedBox(height: 32),
               PomodoroControls(
                 status: s.status,
+                phase: s.phase,
                 onToggle: _toggle,
                 onAbort: () => ref.read(pomodoroTimerProvider.notifier).abort(),
+                onSkip: () => ref.read(pomodoroTimerProvider.notifier).skip(),
               ),
               const Spacer(),
               PomodoroTodaySummary(minutes: today.minutes, count: today.count),

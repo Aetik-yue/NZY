@@ -1,79 +1,120 @@
+import 'package:flutter/foundation.dart';
 import 'package:isar/isar.dart';
-import '../../core/constants/seed_data.dart';
-import '../../data/models/timeline_event.dart';
-import '../../data/models/check_in.dart';
-import '../../data/models/app_settings.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
 import '../../data/models/anniversary.dart';
-import '../../data/models/novel_source.dart';
+import '../../data/models/check_in.dart';
 import '../../data/models/memo.dart';
+import '../../data/models/novel_source.dart';
+import '../../data/models/timeline_event.dart';
 import '../repositories/crawl_config_repository.dart';
 
-/// 首次启动种子数据服务
+/// 爬虫默认配置服务 + 旧种子数据一次性清理
+///
+/// 仅负责写入/迁移小说爬取源与默认爬取配置——这些是功能性配置，
+/// 不属于用户数据。用户数据（设置/打卡/时光线/待办/纪念日等）
+/// 一律由用户在应用内产生，启动时不再写入任何种子记录。
 class SeedService {
   SeedService(this._isar);
   final Isar _isar;
 
-  /// 若数据库为空则写入种子数据（幂等，可安全地在每次启动时调用）
-  static Future<void> seedIfEmpty(Isar isar) async {
-    final existing = await isar.appSettings.where().findFirst();
-    if (existing != null) return; // 已初始化过
-
+  /// 确保爬虫默认源与配置存在（幂等，可安全地在每次启动时调用）
+  static Future<void> ensureCrawlDefaults(Isar isar) async {
     final service = SeedService(isar);
-    await service._seed();
+    await service._seedCrawlDefaults();
   }
 
-  Future<void> _seed() async {
-    await _isar.writeTxn(() async {
-      // 设置
-      await _isar.appSettings.put(Seed.settings());
+  /// 旧种子清理完成标记（SharedPreferences）
+  static const _cleanupMarker = 'legacy_seed_cleanup_v1';
 
-      // 时间轴
-      await _isar.timelineEvents.putAll(Seed.timelineEvents());
+  /// 与 SyncEngine 共用的待删除云端文档队列键
+  static const _pendingDeleteKey = 'sync_pending_deletes';
 
-      // 打卡
-      await _isar.checkIns.putAll(Seed.checkIns());
+  /// 一次性清理旧版本写入的模拟种子数据
+  ///
+  /// 自本次改动起应用不再写入任何用户数据种子；本迁移用于让已安装旧版本
+  /// 的设备也摆脱当年的假数据。只删除可精确识别的旧种子，不动真实数据：
+  /// - 打卡：`updatedAt` 与 `note` 均为空的记录（真实打卡会盖 updatedAt；
+  ///   已被同步回填的记录同样保留，宁可少删不误删）
+  /// - 时光线：标题 + 描述与旧种子完全一致的两条
+  /// - 待办：内容与旧种子完全一致的三条
+  /// - 纪念日：标题「我们在一起」且备注「故事的开始」
+  ///
+  /// 若有 cloudId，会把对应文档加入同步待删除队列（与 SyncEngine 共用
+  /// SharedPreferences 键），避免下次对账时被云端重新拉回。
+  static Future<void> cleanupLegacySeedData(Isar isar) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(_cleanupMarker) ?? false) return;
 
-      // 纪念日：在一起（与设置里的起始日一致，保证首页倒数卡开箱即有内容）
-      await _isar.anniversarys.put(Anniversary()
-        ..title = '我们在一起'
-        ..date = Seed.togetherSince
-        ..note = '故事的开始'
-        ..colorValue = 0xFFFF6B9D
-        ..remindEnabled = true
-        ..remindDays = 3
-        ..createdAt = DateTime.now());
+    final pendingCloudIds = <String>[];
 
-      // 待办种子数据
-      await _isar.memos.putAll([
-        Memo()
-          ..content = '第一次牵手的那天，心跳得好快 💕'
-          ..author = 1
-          ..isPinned = true
-          ..colorValue = 0xFFFF8FB1
-          ..createdAt = DateTime.now().subtract(const Duration(days: 30))
-          ..done = false
-          ..priority = TodoPriority.none,
-        Memo()
-          ..content = '一起去北海道看雪！#旅行计划'
-          ..author = 2
-          ..isPinned = false
-          ..colorValue = 0xFFFFD1BF
-          ..createdAt = DateTime.now().subtract(const Duration(days: 15))
-          ..done = false
-          ..priority = TodoPriority.none,
-        Memo()
-          ..content = '记得买牛奶和面包 #购物'
-          ..author = 1
-          ..isPinned = false
-          ..colorValue = 0xFFFF8FB1
-          ..createdAt = DateTime.now().subtract(const Duration(hours: 3))
-          ..done = false
-          ..priority = TodoPriority.none,
-      ]);
+    await isar.writeTxn(() async {
+      // 打卡：从未被编辑/同步过的记录
+      final checkins =
+          await isar.checkIns.filter().updatedAtIsNull().noteIsNull().findAll();
+      for (final checkin in checkins) {
+        final cloudId = checkin.cloudId;
+        if (cloudId != null) pendingCloudIds.add(cloudId);
+        await isar.checkIns.delete(checkin.id);
+      }
+
+      // 时光线：旧种子两条（标题 + 描述精确匹配）
+      const legacyTimelineSeeds = [
+        ('表白纪念日', '那天下着小雨，你说了"我愿意"'),
+        ('第一次旅行', '去了海边，一起看了日落与星空'),
+      ];
+      for (final (title, description) in legacyTimelineSeeds) {
+        final items = await isar.timelineEvents
+            .filter()
+            .titleEqualTo(title)
+            .descriptionEqualTo(description)
+            .findAll();
+        for (final event in items) {
+          final cloudId = event.cloudId;
+          if (cloudId != null) pendingCloudIds.add(cloudId);
+          await isar.timelineEvents.delete(event.id);
+        }
+      }
+
+      // 待办：旧种子三条（内容精确匹配）
+      const legacyMemoContents = [
+        '第一次牵手的那天，心跳得好快 💕',
+        '一起去北海道看雪！#旅行计划',
+        '记得买牛奶和面包 #购物',
+      ];
+      for (final content in legacyMemoContents) {
+        final items =
+            await isar.memos.filter().contentEqualTo(content).findAll();
+        for (final memo in items) {
+          final cloudId = memo.cloudId;
+          if (cloudId != null) pendingCloudIds.add(cloudId);
+          await isar.memos.delete(memo.id);
+        }
+      }
+
+      // 纪念日：「我们在一起」种子
+      final anniversaries = await isar.anniversarys
+          .filter()
+          .titleEqualTo('我们在一起')
+          .noteEqualTo('故事的开始')
+          .findAll();
+      for (final anniversary in anniversaries) {
+        final cloudId = anniversary.cloudId;
+        if (cloudId != null) pendingCloudIds.add(cloudId);
+        await isar.anniversarys.delete(anniversary.id);
+      }
     });
 
-    // 爬虫默认源与配置（独立事务，避免重复写入）
-    await _seedCrawlDefaults();
+    if (pendingCloudIds.isNotEmpty) {
+      final pending = (prefs.getStringList(_pendingDeleteKey) ?? <String>[])
+          .toSet()
+        ..addAll(pendingCloudIds);
+      await prefs.setStringList(_pendingDeleteKey, pending.toList());
+    }
+    await prefs.setBool(_cleanupMarker, true);
+    debugPrint(
+      '[SeedService] 旧种子清理完成：${pendingCloudIds.length} 条记录已加入云端墓碑队列',
+    );
   }
 
   /// 写入爬虫默认数据（幂等）

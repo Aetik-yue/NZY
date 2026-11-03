@@ -99,7 +99,7 @@ AppSettings _appSettingsDeserialize(
   object.partner1Name = reader.readString(offsets[1]);
   object.partner2Name = reader.readString(offsets[2]);
   object.profileCoverPath = reader.readStringOrNull(offsets[3]);
-  object.togetherSince = reader.readDateTime(offsets[4]);
+  object.togetherSince = reader.readDateTimeOrNull(offsets[4]);
   return object;
 }
 
@@ -119,7 +119,7 @@ P _appSettingsDeserializeProp<P>(
     case 3:
       return (reader.readStringOrNull(offset)) as P;
     case 4:
-      return (reader.readDateTime(offset)) as P;
+      return (reader.readDateTimeOrNull(offset)) as P;
     default:
       throw IsarError('Unknown property with id $propertyId');
   }
@@ -708,7 +708,25 @@ extension AppSettingsQueryFilter
   }
 
   QueryBuilder<AppSettings, AppSettings, QAfterFilterCondition>
-      togetherSinceEqualTo(DateTime value) {
+      togetherSinceIsNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(const FilterCondition.isNull(
+        property: r'togetherSince',
+      ));
+    });
+  }
+
+  QueryBuilder<AppSettings, AppSettings, QAfterFilterCondition>
+      togetherSinceIsNotNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(const FilterCondition.isNotNull(
+        property: r'togetherSince',
+      ));
+    });
+  }
+
+  QueryBuilder<AppSettings, AppSettings, QAfterFilterCondition>
+      togetherSinceEqualTo(DateTime? value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(FilterCondition.equalTo(
         property: r'togetherSince',
@@ -719,7 +737,7 @@ extension AppSettingsQueryFilter
 
   QueryBuilder<AppSettings, AppSettings, QAfterFilterCondition>
       togetherSinceGreaterThan(
-    DateTime value, {
+    DateTime? value, {
     bool include = false,
   }) {
     return QueryBuilder.apply(this, (query) {
@@ -733,7 +751,7 @@ extension AppSettingsQueryFilter
 
   QueryBuilder<AppSettings, AppSettings, QAfterFilterCondition>
       togetherSinceLessThan(
-    DateTime value, {
+    DateTime? value, {
     bool include = false,
   }) {
     return QueryBuilder.apply(this, (query) {
@@ -747,8 +765,8 @@ extension AppSettingsQueryFilter
 
   QueryBuilder<AppSettings, AppSettings, QAfterFilterCondition>
       togetherSinceBetween(
-    DateTime lower,
-    DateTime upper, {
+    DateTime? lower,
+    DateTime? upper, {
     bool includeLower = true,
     bool includeUpper = true,
   }) {
@@ -993,7 +1011,7 @@ extension AppSettingsQueryProperty
     });
   }
 
-  QueryBuilder<AppSettings, DateTime, QQueryOperations>
+  QueryBuilder<AppSettings, DateTime?, QQueryOperations>
       togetherSinceProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addPropertyName(r'togetherSince');

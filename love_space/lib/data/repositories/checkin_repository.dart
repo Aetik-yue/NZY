@@ -10,6 +10,11 @@ class CheckinRepository {
   /// 查询所有打卡记录
   Future<List<CheckIn>> getAll() => _isar.checkIns.where().findAll();
 
+  /// 按 ID 查询单条打卡
+  ///
+  /// 撤销打卡时用于读取最新记录（同步可能在撤销窗口内回填 cloudId）。
+  Future<CheckIn?> getById(Id id) => _isar.checkIns.get(id);
+
   /// 监听所有打卡记录（实时流）
   Stream<List<CheckIn>> watchAll() =>
       _isar.checkIns.where().watch(fireImmediately: true);

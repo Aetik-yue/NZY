@@ -117,9 +117,9 @@ class _PhotoTimelinePageState extends ConsumerState<PhotoTimelinePage> {
   @override
   Widget build(BuildContext context) {
     final groupsAsync = ref.watch(groupedAlbumPhotosProvider);
-    final settings = ref.watch(appSettingsProvider).valueOrNull;
-    final annivMonth = settings?.togetherSince.month;
-    final annivDay = settings?.togetherSince.day;
+    final since = ref.watch(appSettingsProvider).valueOrNull?.togetherSince;
+    final annivMonth = since?.month;
+    final annivDay = since?.day;
 
     return Scaffold(
       backgroundColor: AppColors.bgPrimary,

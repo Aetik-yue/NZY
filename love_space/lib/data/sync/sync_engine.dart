@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -464,7 +465,28 @@ class SyncEngine {
       case SyncDataType.message:
         await _isar.writeTxn(() async => _isar.secretMessages.delete(id));
       case SyncDataType.photo:
-        await _isar.writeTxn(() async => _isar.albumPhotos.delete(id));
+        {
+          final photo = model as AlbumPhoto;
+          await _isar.writeTxn(() async => _isar.albumPhotos.delete(id));
+          // 对端删除同步到本机后，此前下载的本地文件失去引用——
+          // 不清理会在 photos/ 目录永久累积（墓碑删除无撤销窗口，可立即删）
+          await _deleteOrphanPhotoFile(photo.filePath);
+        }
+    }
+  }
+
+  /// 删除不再被任何照片记录引用的本地文件
+  Future<void> _deleteOrphanPhotoFile(String? filePath) async {
+    if (filePath == null) return;
+    try {
+      final inUse =
+          await _isar.albumPhotos.filter().filePathEqualTo(filePath).count() >
+              0;
+      if (inUse) return;
+      final file = File(filePath);
+      if (file.existsSync()) await file.delete();
+    } catch (e) {
+      debugPrint('[SyncEngine] 清理孤立照片文件失败: $e');
     }
   }
 

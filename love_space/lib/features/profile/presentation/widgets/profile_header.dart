@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_text_styles.dart';
-import '../../../../core/constants/seed_data.dart';
 import '../../../../data/models/app_settings.dart';
 import '../../../../data/providers/data_providers.dart';
 import '../../../../shared/utils/image_picker_helper.dart';
@@ -96,7 +95,7 @@ class ProfileHeader extends ConsumerWidget {
 
     try {
       final repository = ref.read(settingsRepositoryProvider);
-      final current = await repository.get() ?? Seed.settings();
+      final current = await repository.get() ?? AppSettings();
       current.profileCoverPath = path;
       await repository.save(current);
       if (!context.mounted) return;
@@ -116,16 +115,27 @@ class _HeaderCard extends StatelessWidget {
   });
 
   final AppSettings? settings;
-  final int days;
+
+  /// 在一起天数；null = 未设置起始日期
+  final int? days;
   final VoidCallback onEdit;
 
   @override
   Widget build(BuildContext context) {
     final path = settings?.profileCoverPath;
     final hasPhoto = path != null && File(path).existsSync();
-    final firstName = settings?.partner1Name ?? '小桃';
-    final secondName = settings?.partner2Name ?? '阿树';
+    // 未设置昵称时按空缺程度兜底，不展示占位假名
+    final name1 = (settings?.partner1Name ?? '').trim();
+    final name2 = (settings?.partner2Name ?? '').trim();
+    final coupleTitle = switch ((name1.isEmpty, name2.isEmpty)) {
+      (false, false) => '$name1 & $name2',
+      (false, true) => name1,
+      (true, false) => name2,
+      (true, true) => '我们',
+    };
     final hideDays = settings?.hideDaysTogether ?? false;
+    final daysLabel =
+        hideDays || days == null ? '这是我们的空间 💕' : '在一起 $days 天 · 这是我们的空间';
 
     return Container(
       width: double.infinity,
@@ -190,7 +200,7 @@ class _HeaderCard extends StatelessWidget {
                   const _CoupleMark(),
                   const SizedBox(height: 14),
                   Text(
-                    '$firstName & $secondName',
+                    coupleTitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: AppTextStyles.titleLarge
@@ -198,7 +208,7 @@ class _HeaderCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 5),
                   Text(
-                    hideDays ? '这是我们的空间 💕' : '在一起 $days 天 · 这是我们的空间',
+                    daysLabel,
                     style: AppTextStyles.caption.copyWith(
                       color: AppColors.textOnPink.withValues(alpha: 0.9),
                     ),

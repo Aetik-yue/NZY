@@ -14,6 +14,7 @@ import '../../../shared/widgets/pill_nav_bar.dart';
 import '../../anniversary/presentation/anniversary_page.dart';
 import '../../music/presentation/music_player_page.dart';
 import '../../profile/presentation/all_features_page.dart';
+import '../../profile/presentation/settings_page.dart';
 import '../../pomodoro/presentation/pomodoro_page.dart';
 import '../../secrets/presentation/secrets_page.dart';
 import 'widgets/add_timeline_sheet.dart';
@@ -61,6 +62,9 @@ class _GreetingHeader extends ConsumerWidget {
     // 隐私开关：隐藏在一起天数
     final hideDays =
         ref.watch(appSettingsProvider).valueOrNull?.hideDaysTogether ?? false;
+    // 未设置起始日期时不显示具体天数，引导去设置页填写
+    final subtitle =
+        hideDays || days == null ? '今天也是爱你们的一天 💕' : '今天是你们相伴的第 $days 天';
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -70,8 +74,7 @@ class _GreetingHeader extends ConsumerWidget {
           children: [
             Text(greeting, style: AppTextStyles.titleLarge),
             const SizedBox(height: 4),
-            Text(hideDays ? '今天也是爱你们的一天 💕' : '今天是你们相伴的第 $days 天',
-                style: AppTextStyles.caption),
+            Text(subtitle, style: AppTextStyles.caption),
           ],
         ),
         const _CoupleAvatars(),
@@ -133,15 +136,27 @@ String _heroSubtitle(int days) {
 }
 
 /// 纪念日主卡片（渐变粉 + 装饰爱心），点击进入纪念日管理
+///
+/// - 未设置起始日期：引导去设置页填写
+/// - 开启「隐藏相伴天数」：不展示具体天数（与「我的」页隐私口径一致）
 class _AnniversaryHeroCard extends ConsumerWidget {
   const _AnniversaryHeroCard();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final settingsAsync = ref.watch(appSettingsProvider);
     final days = ref.watch(daysTogetherProvider);
+    final hideDays = settingsAsync.valueOrNull?.hideDaysTogether ?? false;
+    // 首帧设置流仍在加载时，days 也为 null；必须与「确实未设置」区分，
+    // 否则已配置的用户冷启动会闪现设置引导、点击还会被误导到设置页。
+    final settingsLoaded = settingsAsync.hasValue;
+    final showSetGuide = settingsLoaded && days == null;
     return GestureDetector(
       onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const AnniversaryPage()),
+        MaterialPageRoute(
+          builder: (_) =>
+              showSetGuide ? const SettingsPage() : const AnniversaryPage(),
+        ),
       ),
       child: Container(
         width: double.infinity,
@@ -176,24 +191,64 @@ class _AnniversaryHeroCard extends ConsumerWidget {
                 Text('我们在一起',
                     style: AppTextStyles.onPink.copyWith(fontSize: 15)),
                 const SizedBox(height: 6),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    Text('$days', style: AppTextStyles.heroNumber),
-                    const SizedBox(width: 4),
-                    Text('天',
-                        style: AppTextStyles.onPink.copyWith(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w700,
-                        )),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(_heroSubtitle(days),
-                    style: AppTextStyles.onPink.copyWith(fontSize: 13).copyWith(
-                          color: Colors.white.withValues(alpha: 0.85),
-                        )),
+                if (!settingsLoaded) ...[
+                  // 设置尚未加载：中性占位，避免闪现「设置引导」或「null 天」
+                  Text('…',
+                      style: AppTextStyles.onPink.copyWith(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                      )),
+                  const SizedBox(height: 6),
+                  Text('记录我们的每一个瞬间',
+                      style:
+                          AppTextStyles.onPink.copyWith(fontSize: 13).copyWith(
+                                color: Colors.white.withValues(alpha: 0.85),
+                              )),
+                ] else if (showSetGuide) ...[
+                  Text('设置我们的纪念日',
+                      style: AppTextStyles.onPink.copyWith(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                      )),
+                  const SizedBox(height: 6),
+                  Text('填写你们在一起的日期，开始记录相伴天数',
+                      style:
+                          AppTextStyles.onPink.copyWith(fontSize: 13).copyWith(
+                                color: Colors.white.withValues(alpha: 0.85),
+                              )),
+                ] else if (hideDays) ...[
+                  Text('这是我们的空间',
+                      style: AppTextStyles.onPink.copyWith(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                      )),
+                  const SizedBox(height: 6),
+                  Text('每一天都值得纪念 💕',
+                      style:
+                          AppTextStyles.onPink.copyWith(fontSize: 13).copyWith(
+                                color: Colors.white.withValues(alpha: 0.85),
+                              )),
+                ] else ...[
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Text('$days', style: AppTextStyles.heroNumber),
+                      const SizedBox(width: 4),
+                      Text('天',
+                          style: AppTextStyles.onPink.copyWith(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700,
+                          )),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(_heroSubtitle(days!),
+                      style:
+                          AppTextStyles.onPink.copyWith(fontSize: 13).copyWith(
+                                color: Colors.white.withValues(alpha: 0.85),
+                              )),
+                ],
               ],
             ),
             // 管理入口提示
@@ -341,13 +396,11 @@ class _CheckinCardState extends ConsumerState<_CheckinCard> {
   /// 防连点：打卡进行中禁止再次点击
   bool _busy = false;
 
-  bool _isTodayChecked(List<CheckIn> checkins) {
-    final today = DateUtilsX.today();
-    return checkins.any((c) =>
-        c.date.year == today.year &&
-        c.date.month == today.month &&
-        c.date.day == today.day);
-  }
+  bool _isSameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  bool _isTodayChecked(List<CheckIn> checkins) =>
+      checkins.any((c) => _isSameDay(c.date, DateUtilsX.today()));
 
   Future<void> _handleCheckin() async {
     if (_busy) return;
@@ -355,23 +408,25 @@ class _CheckinCardState extends ConsumerState<_CheckinCard> {
     try {
       final repository = ref.read(checkinRepositoryProvider);
       if (await repository.hasCheckedInToday()) {
+        // 已打卡：提供撤销入口。
+        // 撤销目标在排定撤销时锁定为「打卡那一刻」的记录 id——若在 Snackbar
+        // 窗口内跨天，仍删除该条记录，而不是撤销执行时重算的「今天」；
+        // cloudId 则在执行时按 id 重读（同步可能已在窗口内回填），
+        // 避免漏写墓碑导致撤销被云端拉回。
+        final checkins = await repository.getAll();
+        final today = DateUtilsX.today();
+        final todayCheckin =
+            checkins.where((c) => _isSameDay(c.date, today)).firstOrNull;
+        if (todayCheckin == null) return;
+        final checkinId = todayCheckin.id;
         if (!mounted) return;
-        // 已打卡：提供撤销入口
+        final syncEngine = ref.read(syncEngineProvider);
         AppSnackbar.showUndo(context, '今天已经打卡过了 💕', () async {
-          final today = DateUtilsX.today();
-          final checkins = await repository.getAll();
-          final todayCheckin = checkins
-              .where((c) =>
-                  c.date.year == today.year &&
-                  c.date.month == today.month &&
-                  c.date.day == today.day)
-              .firstOrNull;
-          if (todayCheckin != null) {
-            final cloudId = todayCheckin.cloudId;
-            await repository.delete(todayCheckin.id);
-            if (cloudId != null) {
-              ref.read(syncEngineProvider).markDeleted(cloudId);
-            }
+          final latest = await repository.getById(checkinId);
+          await repository.delete(checkinId);
+          final cloudId = latest?.cloudId;
+          if (cloudId != null) {
+            syncEngine.markDeleted(cloudId);
           }
         });
         return;

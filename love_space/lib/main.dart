@@ -18,8 +18,11 @@ void main() async {
   final dir = await getApplicationDocumentsDirectory();
   final isar = await openAppIsar(dir.path);
 
-  // 首次启动写入种子数据
-  await SeedService.seedIfEmpty(isar);
+  // 确保爬虫默认源与配置存在（幂等；应用不写入任何用户数据种子）
+  await SeedService.ensureCrawlDefaults(isar);
+
+  // 一次性清理旧版本写入的模拟种子数据（精确匹配，不动真实数据）
+  await SeedService.cleanupLegacySeedData(isar);
 
   // 每次启动恢复异常中断的爬取状态（进程被杀导致的卡死 crawling / 半成品）
   await NovelRepository(isar).recoverInterruptedCrawls();

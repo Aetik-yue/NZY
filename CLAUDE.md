@@ -1,67 +1,83 @@
 # 以越之名 · 代码规范
 
 > **每次修改本项目的任何代码前，必须先完整阅读本文件。**
+>
+> 本文档于 2026-11-03 按实际源码全量校准（此前版本严重过时）。
 
 ---
 
 ## 一、项目概览
 
-**以越之名** 是一款情侣恋爱空间 Flutter 应用，纯离线、本地优先（Isar 数据库）。
+**以越之名** 是一款情侣恋爱空间 Flutter 应用：本地优先（Isar），可选双人云同步（腾讯云 SCF + COS），支持应用内自动更新（GitHub Releases）。
+
+### 仓库布局（根目录 ≠ Flutter 根）
+
+```
+YiYueZhiMing/
+├── love_space/                  # Flutter 应用本体（pubspec.yaml 在这里）
+├── serverless/                  # 腾讯云 SCF 云函数（双人同步后端，Node.js）
+├── version/<x.y.z>/             # 每次发布：更新日志.md + latest.json + .sha256
+├── scripts/build_android_release.ps1   # 构建/发布脚本（GitHub: Aetik-yue/NZY）
+├── docs/superpowers/            # 各功能的设计 spec 与实施 plan
+└── CLAUDE.md                    # 本文件
+```
 
 ### 技术栈
 | 类别 | 选型 |
 |---|---|
 | 框架 | Flutter 3.x / Dart 3.5+ |
-| 状态管理 | Riverpod (`flutter_riverpod`) |
+| 状态管理 | Riverpod (`flutter_riverpod` 2.x) |
 | 本地数据库 | Isar (`isar` + `isar_flutter_libs`) |
-| 路由 | 底部导航（IndexedStack，5 个 Tab） |
-| 音乐 | `just_audio`（播放）+ `on_audio_query`（本地曲库扫描） |
+| 路由 | 底部导航（IndexedStack，5 个 Tab）+ 页面内 push |
+| 音乐 | `just_audio`（播放）+ `on_audio_query`（扫描于系统 MediaStore） |
 | 网络/爬虫 | `http` + `html` + `charset`（GBK 编码） |
+| 云同步 | `http` 直连腾讯云 SCF 函数 URL；封面/照片落 COS |
+| 应用更新 | `package_info_plus` + `pub_semver` + `crypto`（SHA-256）+ 原生 MethodChannel |
+| 其他 | `wakelock_plus`（阅读器常亮）、`shared_preferences`（本机小状态）、`image_picker` |
 | 设计系统 | 暖奶油粉主题，AppColors + AppTextStyles |
 
-### 目录结构
+### 目录结构（love_space/lib）
+
 ```
-love_space/
-├── lib/
-│   ├── main.dart                  # 入口：Isar 初始化 + ProviderScope
-│   ├── app/
-│   │   ├── app.dart               # MaterialApp 根节点
-│   │   └── theme/                 # AppColors / AppTextStyles / AppTheme
-│   ├── core/                      # 跨层共享的工具和常量
-│   │   ├── constants/             # 种子数据等常量
-│   │   ├── network/               # AppHttpClient（重试/UA/编码检测）/ UserAgentRotator
-│   │   └── utils/                 # 问候语 / 日期工具 / 打卡计算 / 标签解析
-│   ├── data/
-│   │   ├── models/                # Isar @collection 模型
-│   │   ├── database/              # isar_provider.dart / seed_service.dart
-│   │   ├── crawler/               # BaseCrawler / BiqugeCrawler / ContentCleaner / DTO
-│   │   ├── repositories/          # 每模型一个 Repository（CRUD + Stream）+ CrawlRepository 协调器
-│   │   └── providers/             # Riverpod Provider 集中定义
-│   ├── features/                  # 按业务模块划分
-│   │   ├── home/                  # 首页（时光 + 打卡）
-│   │   ├── album/                 # 相册（网格 + 时间轴）
-│   │   ├── wishes/                # 愿望清单
-│   │   ├── novel/                 # 小说（书架 + 爬虫 + 阅读器）
-│   │   ├── memo/                  # 备忘录
-│   │   ├── music/                 # 音乐（播放器 + 曲库）
-│   │   └── profile/               # 我的（设置）
-│   └── shared/                    # 跨模块共享的组件
-│       ├── layouts/               # MainShell（主壳层）
-│       ├── widgets/               # PillNavBar / SectionHeader / AppSnackbar / ConfirmDialog
-│       └── utils/                 # ImagePickerHelper
-└── test/                          # 测试
+lib/
+├── main.dart                  # 入口：串行初始化 Isar → 爬虫默认配置 → 爬取自愈 → runApp
+├── app/
+│   ├── app.dart               # MaterialApp 根节点；启动后初始化同步引擎 + 检查更新
+│   └── theme/                 # AppColors / AppTextStyles / AppTheme
+├── core/                      # 跨层共享工具与常量
+│   ├── network/               # AppHttpClient（重试/UA/GBK 检测）/ UserAgentRotator
+│   ├── sync/                  # 同步协议层：sync_models / sync_client / scf_sync_client / sync_config
+│   └── utils/                 # 问候语 / 日期 / streak / 标签 / 纪念日计算
+├── data/
+│   ├── models/                # Isar @collection 模型（16 个 schema）
+│   ├── database/              # isar_provider / isar_bootstrap / seed_service（仅爬虫默认配置）
+│   ├── crawler/               # BaseCrawler / BiqugeCrawler / ContentCleaner / DTO
+│   ├── repositories/          # 每模型一个 Repository（CRUD + Stream）+ CrawlRepository 协调器
+│   ├── providers/             # data_providers.dart：全局业务 Provider 集中定义
+│   └── sync/                  # SyncEngine / SyncMapper / PhotoSyncService / sync_providers
+├── features/                  # 14 个业务模块（见下表）
+└── shared/                    # MainShell / PillNavBar / AppSnackbar / ConfirmDialog / ImagePickerHelper
 ```
 
-### 模块职责速览
-| 模块 | 职责 | 关键文件 |
-|---|---|---|
-| home | 问候语、纪念日卡片、每日打卡（幂等+streak）、时光线 | `home_page.dart` |
-| album | 照片九宫格、分类筛选、照片时间轴、全屏查看器 | `album_page.dart` / `photo_timeline_page.dart` |
-| wishes | 愿望清单、完成统计、进度卡、完成记录到时光线 | `wishes_page.dart` |
-| novel | 书架、搜索/分类添加、爬虫增量更新、滚动/翻页阅读器 | `novel_page.dart` / `novel_reader_page.dart` |
-| memo | 快速输入、#标签筛选、置顶、作者双头像 | `memo_page.dart` |
-| music | 本地曲库扫描、播放后端抽象、迷你播放条、全屏播放页 | `music_player_page.dart` |
-| profile | 情侣信息、隐私开关、统计行、设置 | `profile_page.dart` |
+### 模块职责速览（14 个）
+| 模块 | 职责 | 入口 | 关键文件 |
+|---|---|---|---|
+| home | 问候语、纪念日 Hero 卡、下一个纪念日倒数、每日打卡（幂等+streak）、快捷入口、时光线 | Tab 1「时光」 | `home_page.dart` |
+| album | 照片九宫格、分类筛选、照片时间轴、全屏查看器（含云同步） | Tab 2「相册」 | `album_page.dart` / `photo_timeline_page.dart` |
+| wishes | 愿望清单、完成统计、完成时可选记录到时光线 | Tab 3「愿望」 | `wishes_page.dart` |
+| novel | 书架、搜索/分类浏览、爬虫增量更新、滚动/翻页双模式阅读器 | Tab 4「小说」 | `novel_page.dart` / `novel_reader_page.dart` |
+| profile | 情侣头部卡、统计行、同步配对入口、功能卡、全部功能页、设置页 | Tab 5「我的」 | `profile_page.dart` / `settings_page.dart` |
+| memo | 待办：快速录入、详细编辑（截止日/优先级/颜色/作者）、完成态切换、搜索、#标签 | 「我的」→ 功能卡 push（非 Tab） | `memo_page.dart` |
+| anniversary | 多节点纪念日管理（按月日年度循环、倒数、提前提醒字段） | 首页 Hero 卡 / 全部功能 | `anniversary_page.dart` |
+| secrets | 双人私密留言（悄悄话），发送即触发同步、进页全部已读 | 首页 / 全部功能 | `secrets_page.dart` |
+| music | 「回忆唱片」：仅识别文件名以 `yyzm` 开头的专属录音；迷你播放条 + 全屏页 + 相册照片轮播封面 | 迷你条 / 我的页 | `music_player_page.dart` |
+| pomodoro | 番茄钟（基于截止时间戳的状态机）+ 专注统计 | 首页快捷入口 | `pomodoro_page.dart` |
+| games | 打砖块 / 俄罗斯方块 / 公路闪避 + 游戏中心页 | 我的页 → 游戏中心 | `games/` |
+| couple_fun | 恋爱测试（双人轮流答题）+ 每日缘分签（纯前端、零持久化） | 全部功能 | `couple_fun/` |
+| tools | 随机数 + 秒表（纯 StatefulWidget、零持久化） | 全部功能 | `tools/` |
+| update | 应用内自更新：GitHub Releases / 静态镜像 → 下载 → SHA-256 校验 → 原生安装 | 设置页 / 启动自动检查 | `update/` |
+
+> 音乐播放器、番茄钟、游戏、待办都**不是**底部 Tab；新增 Tab 需同时改 `NavTab` 枚举、`MainShell.children`、`NavTabX.label/icon`。
 
 ---
 
@@ -72,58 +88,51 @@ love_space/
 ```
 UI 层 (features/*/presentation/)
     ↓ 调用
+Provider 层 (data/providers/ 或模块内 providers/)
+    ↓ 调用
 数据层 (data/repositories/)
     ↓ 操作
 数据库 (Isar)
 ```
 
-**规则：**
 - ❌ **禁止**在 Widget 中直接操作 Isar 实例
-- ❌ **禁止**跨层调用（如 `core/` 直接 import `data/repositories/`）
+- ❌ **禁止**跨层调用（如 `core/` import `data/repositories/`）
 - ✅ Widget 只通过 `ref.watch` / `ref.read` 与 Provider 交互
 - ✅ Provider 调用 Repository，Repository 操作 Isar
 - ✅ Repository 暴露 `Stream<T>` 供 Provider 监听，实现 UI 自动刷新
 
-### 202 Riverpod 使用规范
+### 2.2 Riverpod 使用规范
 
-**Provider 定义位置：** 全部集中在 `lib/data/providers/data_providers.dart`
+**Provider 定义位置：**
+- 通用业务 Provider（数据流、筛选状态、衍生计算）**全部集中在** `lib/data/providers/data_providers.dart`
+- **允许**在模块目录内定义自成体系的 Provider（既有约定，勿再扩散）：
+  - `features/music/providers/`（播放后端、播放器、曲库扫描）
+  - `features/update/application/app_update_controller.dart`（更新控制器）
+  - `data/sync/sync_providers.dart`（同步客户端、引擎、照片同步、同步状态）
 
 ```dart
 // ✅ 正确：Repository Provider
-final wishRepositoryProvider = Provider((ref) =>
-    WishRepository(ref.watch(isarProvider)));
+final wishRepositoryProvider =
+    Provider((ref) => WishRepository(ref.watch(isarProvider)));
 
 // ✅ 正确：Stream Provider（自动刷新 UI）
-final wishesProvider = StreamProvider<List<Widget>>((ref) =>
-    ref.watch(wishRepositoryProvider).watchAll());
+final wishesProvider = StreamProvider<List<Wish>>(
+    (ref) => ref.watch(wishRepositoryProvider).watchAll());
 
 // ✅ 正确：StateProvider（简单状态）
 final currentTabProvider = StateProvider<NavTab>((ref) => NavTab.home);
 ```
 
-**Widget 中消费：**
-```dart
-// ✅ 正确
-final wishes = ref.watch(wishesProvider);
-wishes.when(
-  data: (list) => ...,
-  loading: () => ...,
-  error: (_, __) => ...,
-);
-
-// ✅ 正确：调用 repository 方法
-await ref.read(wishRepositoryProvider).toggleDone(id);
-```
+**Widget 中消费：** 必须处理 `AsyncValue` 的三种状态（`data` / `loading` / `error`）。
 
 **禁止：**
 - ❌ 在 Widget 中 `await` 后不使用 `context.mounted` 检查
-- ❌ 在 `build()` 方法中调用 `ref.read()` 执行副作用（如写入数据库）
+- ❌ 在 `build()` 中调用 `ref.read()` 执行副作用（写入数据库等）
 - ❌ 创建全局单例替代 Riverpod Provider
 
 ### 2.3 Isar 模型规范
 
 ```dart
-// ✅ 正确
 import 'package:isar/isar.dart';
 
 part 'wish.g.dart';  // build_runner 生成
@@ -132,163 +141,88 @@ part 'wish.g.dart';  // build_runner 生成
 class Wish {
   Id id = Isar.autoIncrement;  // 自增主键
 
-  late String title;           // 非空用 late
+  String title = '';           // 有默认值用初始化
   String? description;         // 可空用 ?
+  bool done = false;
+  DateTime? dueDate;
+  DateTime createdAt = DateTime.now();
 
-  late bool done;              // 基本类型直接声明
-  late DateTime createdAt;
-
-  // 枚举存储方式：
-  @Enumerated(EnumType.name)   // 存为字符串，可读性好
-  late PhotoCategory category;
+  @Enumerated(EnumType.name)   // 枚举存字符串
+  Priority priority = Priority.none;
 }
 ```
 
-**命名约定：**
-- 模型类名：大驼峰单数（`Wish`, `TimelineEvent`, `AlbumPhoto`）
-- Repository Accessor：Isar 自动生成的名称（如 `wishs`, `timelineEvents`）—— 注意 Isar 的复数化规则可能不规则，以 `.g.dart` 中实际生成为准
+**当前 16 个 Schema**（`isar_provider.dart` 的 `isarSchemas` 集中注册）：
+`Wish` / `TimelineEvent` / `AlbumPhoto` / `CheckIn` / `AppSettings` / `Anniversary` / `Novel` / `NovelChapter` / `ReaderSettings` / `NovelSource` / `CrawlConfig` / `CrawlLog` / `Memo` / `SecretMessage` / `PomodoroSettings` / `FocusSession`
+
+**云同步字段三件套**：参与同步的 7 类数据模型（Wish/TimelineEvent/CheckIn/Anniversary/AlbumPhoto/Memo/SecretMessage）必须带：
+```dart
+String? cloudId;      // 云端文档 id，null = 未同步
+DateTime? updatedAt;  // LWW 冲突解决时间戳（写操作时盖 now）
+String? ownerId;      // 云端用户 id（本机创建为 null）
+```
+`AlbumPhoto` 额外有 `cloudPath`（COS 对象名）。**新增可同步数据模型时必须照此办理，并在 `SyncDataType` / `SyncMapper` / `SyncEngine` 登记。**
+
+**命名约定：** 模型类名大驼峰单数；Isar 访问器以 `.g.dart` 生成为准（注意 `wishs` / `anniversarys` / `memos` 等不规则复数）。
 
 ### 2.4 Repository 规范
 
-每个 Repository 必须提供以下标准方法：
+每个 Repository 必须提供：`getAll()` / `watchAll()`（`fireImmediately: true`）/ `add` / `update` / `delete`（可选 `getById`）。所有写操作包裹 `_isar.writeTxn()`；Repository 不处理 UI 逻辑（不 import Flutter Widget）。
 
-```dart
-class XxxRepository {
-  XxxRepository(this._isar);
-  final Isar _isar;
+**约定的例外：**
+- `RacingScoreRepository` 用 SharedPreferences（本机单一最高分），不涉及 Isar
+- `CrawlRepository` 是协调器：聚合 5 个子仓库，负责搜索/加书/增量更新/按需抓章（含缓存、取消令牌、有界并发、失败回滚），自身不直接写库
 
-  // 查询全部（一次性）
-  Future<List<Xxx>> getAll() => ...
+### 2.5 启动与种子数据规范
 
-  // 监听全部（实时流，fireImmediately: true）
-  Stream<List<Xxx>> watchAll() => ...
-
-  // 新增
-  Future<void> add(Xxx item) => _isar.writeTxn(() async => ...);
-
-  // 编辑
-  Future<void> update(Xxx item) => _isar.writeTxn(() async => ...);
-
-  // 删除
-  Future<void> delete(Id id) => _isar.writeTxn(() async => ...);
-
-  // 按 ID 查询（可选，按需添加）
-  Future<Xxx?> getById(Id id) => ...
-}
-```
-
-**规则：**
-- 所有写操作必须包裹在 `_isar.writeTxn()` 中
-- `watchAll()` 必须传 `fireImmediately: true`
-- Repository 中**不处理 UI 逻辑**（不 import Flutter Widget）
+- `main()` 串行执行：`openAppIsar` → `SeedService.ensureCrawlDefaults` → `SeedService.cleanupLegacySeedData`（一次性，精确匹配删除旧版假数据并把 cloudId 加入同步墓碑队列）→ `NovelRepository.recoverInterruptedCrawls` → `runApp`
+- **应用不写入任何用户数据种子。** 打卡、时光线、待办、纪念日、设置一律由用户在应用内产生。
+- `SeedService` 只负责幂等写入/迁移小说爬取源与默认爬取配置（功能性配置，非用户数据）。
+- 设置未配置是合法状态：`AppSettings.partner1Name/partner2Name` 默认 `''`，`togetherSince` 可空；UI 必须有「未设置」引导文案（首页 Hero 卡 → 设置页）。
+- ❌ 禁止新增「开箱即有假数据」的种子逻辑。
+- ❌ 禁止在 `Isar.open` 失败时删除数据库（`isar_bootstrap.dart` 有明确注释与测试守护）。
 
 ---
 
 ## 三、UI 编码规范
 
 ### 3.1 Widget 类型选择
-
 | 场景 | 使用 |
 |---|---|
 | 需要读取/监听 Provider | `ConsumerWidget` |
-| 需要 `StatefulWidget` 特性（如 TextEditingController） | `ConsumerStatefulWidget` |
+| 需要 StatefulWidget 特性（TextEditingController 等） | `ConsumerStatefulWidget` |
 | 纯展示、无 Provider 依赖 | `StatelessWidget` |
 
 ### 3.2 交互组件规范
 
-**按钮/可点击区域：**
 ```dart
-// ✅ 正确：用 GestureDetector 包裹无 onTap 的组件
+// ✅ 无 onTap 的容器用 GestureDetector + HitTestBehavior.opaque
 GestureDetector(
   onTap: () => _handleTap(context, ref),
-  behavior: HitTestBehavior.opaque,  // 确保空白区域也可点击
-  child: Container(...)
-)
-
-// ✅ 正确：InkWell（需要涟漪效果时）
-InkWell(
-  onTap: _handleTap,
-  borderRadius: BorderRadius.circular(14),
-  child: Container(...)
+  behavior: HitTestBehavior.opaque,
+  child: Container(...),
 )
 ```
 
-**表单弹窗：**
-```dart
-// ✅ 正确：showModalBottomSheet + isScrollControlled
-showModalBottomSheet(
-  context: context,
-  isScrollControlled: true,    // 关键：允许键盘弹出时调整高度
-  shape: RoundedRectangleBorder(...),
-  builder: (_) => Padding(
-    padding: EdgeInsets.only(
-      bottom: MediaQuery.of(context).viewInsets.bottom,  // 键盘避让
-    ),
-    child: MyForm(),
-  ),
-);
-```
+**表单弹窗：** `showModalBottomSheet(isScrollControlled: true)` + `MediaQuery.viewInsets.bottom` 键盘避让。
 
-**异步操作后的 mounted 检查：**
-```dart
-// ✅ 正确
-final result = await someAsyncCall();
-if (!context.mounted) return;  // 必须检查
-Navigator.of(context).pop();
-```
+**异步后检查 mounted：** `if (!context.mounted) return;` / `if (!mounted) return;`
 
 ### 3.3 反馈规范
-
-**统一使用 AppSnackbar，禁止直接使用 ScaffoldMessenger：**
-```dart
-// ✅ 正确
-AppSnackbar.show(context, '操作成功');
-AppSnackbar.showUndo(context, '已删除', () => _undo());
-
-// ❌ 禁止
-ScaffoldMessenger.of(context).showSnackBar(...);
-```
-
-**删除操作必须使用确认对话框：**
-```dart
-// ✅ 正确
-final confirmed = await showConfirmDeleteDialog(context, content: '...');
-if (confirmed) {
-  await repository.delete(id);
-  if (context.mounted) AppSnackbar.showUndo(context, '已删除', _undo);
-}
-```
+- 统一使用 `AppSnackbar.show` / `AppSnackbar.showUndo`，禁止 Widget 层直接调 `ScaffoldMessenger`
+- 删除操作必须：确认对话框 → 删除 → `showUndo` 撤销
+- **删除可同步数据时必须成对处理云同步**：删除后 `syncEngine.markDeleted(cloudId)`；撤销时 `restoreDeleted(cloudId)` + 恢复记录
 
 ### 3.4 空状态处理
-
-```dart
-// ✅ 正确：数据为空时显示友好提示 + 操作引导
-if (items.isEmpty) {
-  return Center(
-    child: Column(
-      children: [
-        Text('还没有数据', style: AppTextStyles.caption),
-        const SizedBox(height: 8),
-        FilledButton(
-          onPressed: () => _addItem(context),
-          child: const Text('添加第一个'),
-        ),
-      ],
-    ),
-  );
-}
-```
+数据为空时显示友好提示 + 操作引导（图标 + 文案 + 按钮），不得直接留白。
 
 ---
 
 ## 四、命名规范
 
 ### 4.1 文件命名
-- 全部使用 **snake_case**：`add_wish_sheet.dart`, `app_snackbar.dart`
-- 文件名应清晰表达内容：`{功能}_{组件类型}.dart`
-  - `add_wish_sheet.dart` — 添加愿望的底部表单
-  - `pill_nav_bar.dart` — 胶囊导航栏
-  - `wish_repository.dart` — 愿望数据仓库
+- 全部 **snake_case**，文件名清晰表达内容：`add_wish_sheet.dart`、`wish_repository.dart`
+- 页面：`xxx_page.dart`；底部表单：`xxx_sheet.dart`；私有子组件可放在同文件（下划线前缀）
 
 ### 4.2 代码命名
 | 类型 | 规范 | 示例 |
@@ -296,129 +230,80 @@ if (items.isEmpty) {
 | 类名 | 大驼峰 | `WishRepository`, `AddWishSheet` |
 | 方法名 | 小驼峰 | `watchAll()`, `toggleDone()` |
 | 私有成员 | 下划线前缀 | `_isar`, `_handleTap()` |
-| 常量 | 小驼峰（const）或 lowerCamelCase | `accentRose`, `bgPrimary` |
+| 常量 | lowerCamelCase | `accentRose`, `bgPrimary` |
 | Provider | 小驼峰 + Provider 后缀 | `wishesProvider`, `currentTabProvider` |
 | 枚举值 | 小驼峰 | `PhotoCategory.travel` |
 
-### 4.3 私有 Widget
-页面内的子 Widget 使用下划线前缀表示私有：
-```dart
-class _GreetingHeader extends ConsumerWidget { ... }
-class _CheckinCard extends ConsumerWidget { ... }
-class _TimelineItem extends StatelessWidget { ... }
-```
+页面内私有子 Widget 用下划线前缀：`class _CheckinCard extends ConsumerStatefulWidget`。
 
 ---
 
 ## 五、设计系统使用规范
 
 ### 5.1 颜色 — 禁止硬编码
-
 ```dart
-// ✅ 正确
+// ✅
 color: AppColors.accentRose
-color: AppColors.bgCard
-
-// ❌ 禁止
-color: Color(0xFFFF6B9D)
-color: Colors.pink
+// ❌
+color: Color(0xFFFF6B9D) / Colors.pink
 ```
-
-所有颜色定义在 `lib/app/theme/app_colors.dart`，新增颜色必须先添加到该文件。
+新颜色必须先加到 `lib/app/theme/app_colors.dart`。现有令牌包括：背景/强调/文字/边框/阴影、渐变组、圆角（`radiusCard`/`radiusButton`/`radiusMd`/`radiusSm`/`radiusXs`/`radiusPill`/`radiusTab`/`radiusSheet`）、间距（`spacing2xs`~`spacing2xl`），以及阅读器 5 套背景、游戏与公路闪避专用色板。
 
 ### 5.2 文字样式 — 禁止内联定义
-
-```dart
-// ✅ 正确
-Text('标题', style: AppTextStyles.titleMedium)
-Text('正文', style: AppTextStyles.body)
-
-// 禁止（除非是极特殊的单次使用场景）
-Text('标题', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700))
-```
-
-所有文字样式定义在 `lib/app/theme/app_text_styles.dart`。如需新样式，先在定义文件中添加。
+`Text('标题', style: AppTextStyles.titleMedium)`；特殊单次场景才允许 `copyWith` 微调字号。新样式先加到 `app_text_styles.dart`。
 
 ### 5.3 圆角/阴影 — 使用设计令牌
-
 ```dart
-// ✅ 正确
 borderRadius: BorderRadius.circular(AppColors.radiusCard)
-borderRadius: BorderRadius.circular(AppColors.radiusPill)
-
-// ❌ 禁止随意数值
-borderRadius: BorderRadius.circular(13)
+// ❌ BorderRadius.circular(13)
 ```
 
 ---
 
 ## 六、import 规范
 
-### 6.1 分组顺序（每组之间空一行）
+### 6.1 分组顺序（每组空一行）
 ```dart
 // 1. Dart SDK
-import 'package:flutter/material.dart';
+import 'dart:async';
+import 'dart:io';
 
 // 2. 第三方包
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:isar/isar.dart';
 
-// 3. 项目内（使用相对路径）
+// 3. 项目内（相对路径）
 import '../../../app/theme/app_colors.dart';
 import '../../../data/providers/data_providers.dart';
-import '../../shared/widgets/app_snackbar.dart';
 ```
 
 ### 6.2 路径规范
-- 项目内 import 使用**相对路径**（不使用 `package:love_space/...`）
-- 深层引用不超过 4 级 `../`，超过考虑将共享内容提升到 `shared/` 或 `core/`
+- 项目内 import 使用**相对路径**（不用 `package:love_space/...`，测试除外——测试可用 package 路径）
+- 深层引用不超过 4 级 `../`，超过考虑提升到 `shared/` 或 `core/`
 
 ---
 
 ## 七、注释规范
 
-### 7.1 必须添加注释的场景
-- 类定义：`/// 愿望数据仓库`
-- 公开方法：`/// 监听所有愿望的变化（实时流）`
-- 非显而易见的逻辑：解释 **为什么** 而不是 **是什么**
-- TODO 标记：`// TODO: 待实现 xxx`
-
-### 7.2 注释风格
-```dart
-// ✅ 正确：文档注释（///）用于公开 API
-/// 计算连续打卡天数
-/// 从今天开始往前回溯，统计连续有记录的天数
-int computeStreak(List<DateTime> dates) { ... }
-
-// ✅ 正确：行内注释用于说明原因
-// Isar 的复数化不规则（wishs 非 wishes），以 .g.dart 为准
-Future<void> add(Wish wish) => _isar.wishs.put(wish);
-
-// ❌ 禁止：无意义注释
-/// 构造函数
-WishRepository(this._isar);
-```
+- 类定义、公开方法用文档注释 `///`；非显而易见的逻辑解释 **为什么**
+- `TODO` 标记待办：`// TODO: 待实现 xxx`
+- 禁止无意义注释（如 `/// 构造函数`）
+- 修改既有行为时，同步更新对应注释（避免注释漂移）
 
 ---
 
 ## 八、异步处理规范
 
-### 8.1 AsyncValue 处理
-Riverpod StreamProvider 返回 `AsyncValue`，必须处理三种状态：
-
 ```dart
-// ✅ 正确
-final wishesAsync = ref.watch(wishesProvider);
-return wishesAsync.when(
-  data: (wishes) => _buildList(wishes),
+// AsyncValue 三态
+final data = ref.watch(wishesProvider);
+return data.when(
+  data: (list) => _buildList(list),
   loading: () => const Center(child: CircularProgressIndicator(strokeWidth: 2)),
   error: (err, stack) => Center(child: Text('加载失败')),
 );
-```
 
-### 8.2 错误处理
-```dart
-// ✅ 正确：try-catch + 用户反馈
+// try-catch + 用户反馈
 try {
   await repository.add(item);
   if (mounted) {
@@ -426,53 +311,48 @@ try {
     AppSnackbar.show(context, '添加成功');
   }
 } catch (e) {
-  if (mounted) AppSnackbar.show(context, '添加失败，请重试');
-  // 可选：记录日志
-  debugPrint('Add item error: $e');
+  debugPrint('[PageName] 操作失败: $e');
+  if (mounted) AppSnackbar.show(context, '操作失败，请重试');
 }
 ```
+
+- 错误日志统一 `debugPrint`，禁止 `print`
+- 需要撤销的异步回调（Snackbar Undo）必须在**排定撤销时**捕获目标对象/仓库实例，不得在执行时依赖页面 `context` 或重算「今天」
 
 ---
 
 ## 九、测试规范
 
-### 9.1 测试文件位置
+### 9.1 测试目录（与实际模块对应，共 33 个文件）
 ```
 test/
-├── widget_test.dart               # 冒烟测试
-├── music/                         # 播放器控制器 / 权限时机
-└── repositories/                  # 数据层单元测试
-    └── data_repositories_test.dart
+├── widget_test.dart                 # 冒烟测试：统一 provider override + 4 个用例
+├── core/                            # streak / greeting / anniversary_utils 纯函数
+├── crawler/                         # BiqugeCrawler 解析与清洗
+├── database/                        # isar_bootstrap 防删库守护
+├── repositories/                    # 内存 Isar 仓库测试 + racing score
+├── sync/                            # sync_engine / scf_sync_client
+├── update/                          # 更新控制器 / 下载器 / 版本源 / 发布模型
+├── music/                           # 播放器控制器 / 曲库 / 权限时机 / 组件（7 个文件）
+├── games/                           # breakout / tetris / racing（6 个文件）
+├── pomodoro/                        # 计时状态机
+├── novel/                           # 分页算法
+├── memo/                            # 待办页面
+├── couple_fun/                      # 模型 + 页面
+└── platform/                        # AndroidManifest / MainActivity 配置守卫
 ```
 
 ### 9.2 Provider 测试覆盖
-修改任何 Provider 后，必须确保 `widget_test.dart` 中的 override 列表同步更新。
-
-```dart
-// widget_test.dart 中必须 override 所有被页面 watch 的 provider
-ProviderScope(
-  overrides: [
-    greetingProvider.overrideWithValue('早上好，亲爱的'),
-    daysTogetherProvider.overrideWithValue(365),
-    wishesProvider.overrideWith((ref) => Stream.value([...])),
-    // ... 新增的 provider 必须在此添加 override
-  ],
-  child: const LoveSpaceApp(),
-);
-```
+修改任何被页面 `watch` 的 Provider 后，必须同步更新 `widget_test.dart` 的 override 列表。新增可同步/原生依赖的 Provider 尤其容易漏。
 
 ### 9.3 Repository 测试
-新增 Repository 方法时，必须编写对应的单元测试：
-```dart
-test('add wish should persist to database', () async {
-  final isar = await Isar.open([WishSchema], directory: '');
-  final repo = WishRepository(isar);
-  await repo.add(Wish()..title = 'Test');
-  final all = await repo.getAll();
-  expect(all.length, 1);
-  expect(all.first.title, 'Test');
-});
-```
+新增 Repository 方法时必须写单测。注意：`data_repositories_test.dart` 在 Isar 原生库不可用时会 `markTestSkipped`——若怀疑测试「静默通过」，先确认 Isar core 能加载。
+
+### 9.4 计时类逻辑测试
+番茄钟等时间相关逻辑必须通过注入时钟（`setClockForTesting`）测试，禁止真实 sleep；音频/HTTP 用 Fake/手工替身，不引入 mock 库。
+
+### 9.5 完成标准
+提交前必须：`dart format` → `flutter analyze` 0 问题 → `flutter test` 全绿。
 
 ---
 
@@ -485,56 +365,93 @@ test('add wish should persist to database', () async {
 | `print()` 输出调试 | 使用 `debugPrint()` |
 | 在 `build()` 中执行副作用 | 在 `onTap` / `initState` 中执行 |
 | 异步操作后不检查 `mounted` | `if (!context.mounted) return;` |
-| 使用 `ScaffoldMessenger` 直接 | 使用 `AppSnackbar.show()` / `showUndo()` |
-| 超过 300 行的 Widget 文件 | 拆分为多个子 Widget |
-| 超过 3 层嵌套的 if/for | 提取为方法或使用 early return |
-| 魔法数字（圆角、间距等） | 使用 `AppColors.radiusXxx` / `SizedBox(height: 8/12/16/24)` |
-| `var` 声明（类型明显时） | 使用精确类型或 `final` |
+| Widget 层直接用 `ScaffoldMessenger` | 使用 `AppSnackbar.show()` / `showUndo()` |
+| 删除可同步数据不通知同步引擎 | `markDeleted` / `restoreDeleted` 成对使用 |
+| 应用启动写入用户数据种子 | 只写功能性配置（爬虫源/爬取配置） |
+| 超过 300 行的 Widget 文件 | 拆分子 Widget（存量超限文件逐步拆分，新代码不得再超） |
+| 超过 3 层嵌套的 if/for | 提取方法或 early return |
+| 魔法数字（圆角、间距等） | 使用设计令牌 / `SizedBox(height: 8/12/16/24)` |
+| `var` 声明（类型明显时） | 精确类型或 `final` |
 
 ---
 
 ## 十一、新增功能 Checklist
 
-开始编码前逐项确认：
-
-- [ ] 是否需要在 `data/models/` 新增/修改模型？
-- [ ] 是否需要在 `data/repositories/` 新增/修改方法？
-- [ ] 是否需要在 `data/providers/data_providers.dart` 新增 Provider？
-- [ ] 是否需要在 `shared/widgets/` 新增可复用组件？
-- [ ] 是否正确处理了 `AsyncValue` 的三种状态？
-- [ ] 异步操作后是否检查了 `context.mounted`？
-- [ ] 用户反馈是否使用了 `AppSnackbar`？
-- [ ] 删除操作是否有确认对话框 + 撤销？
-- [ ] 空状态是否有友好提示？
-- [ ] 颜色/样式是否使用了设计系统？
+- [ ] 是否需要在 `data/models/` 新增/修改模型？需要则跑 `dart run build_runner build --delete-conflicting-outputs`，并在 `isarSchemas` 注册
+- [ ] 若数据需双人同步：模型加 `cloudId/updatedAt/ownerId` 三件套，并在 `SyncDataType`/`SyncMapper`/`SyncEngine` 登记
+- [ ] 是否需要在 `data/repositories/` 新增方法？是否补了单测？
+- [ ] 是否需要在 `data_providers.dart`（或模块 providers/）新增 Provider？
+- [ ] 是否需要 `shared/widgets/` 新增可复用组件？
+- [ ] `AsyncValue` 三态是否处理？
+- [ ] 异步后是否检查 `mounted`？
+- [ ] 用户反馈是否使用 `AppSnackbar`？
+- [ ] 删除操作是否有确认 + 撤销（+ 云同步 markDeleted/restoreDeleted）？
+- [ ] 空状态是否有友好提示？「未设置」状态是否有引导？
+- [ ] 颜色/样式/圆角是否使用设计系统？
 - [ ] `widget_test.dart` 的 override 是否同步更新？
-- [ ] 新文件是否有 `part '*.g.dart'`（如果是 Isar 模型）？
+- [ ] 新文件是否有 `part '*.g.dart'`（Isar 模型）？
+- [ ] 是否误加了种子/假数据？**不允许**。
 
 ---
 
-## 十二、常见问题
+## 十二、跨模块约定
+
+### 12.1 云同步（core/sync + data/sync + serverless/）
+- 同步 7 类业务数据 + 照片文件；60 秒轮询；LWW（`updatedAt` 新者胜）+ 墓碑删除
+- 本地删除 → `markDeleted(cloudId)`；撤销 → `restoreDeleted(cloudId)` + 恢复记录
+- `SyncEngine.syncOnce()` 顺序固定：先清待删队列 → 拉取对账 → 推送本地改动
+- 未配置（`--dart-define=SYNC_API_URL/SYNC_SECRET` 缺失）或未配对时静默降级纯本地，**任何同步错误不得中断本地功能**
+- 照片：本地文件在 `documents/photos/`，云端对象名 `<roomCode>-<cloudId>.jpg`；本机删除记录后延迟 8 秒复查引用再清理文件（撤销会取消清理任务）；同步收到对方墓碑删除时立即清理本地文件（无撤销窗口）
+- 云函数代码在 `serverless/index.js`，修改后同步其 `index.test.js`
+
+### 12.2 应用内更新（features/update + scripts/）
+- 版本唯一来源：`love_space/pubspec.yaml` 的 `version: x.y.z+build`
+- 发布：`scripts/build_android_release.ps1`（可加 `-Publish`）→ 产物进 `version/<x.y.z>/` → GitHub Release（仓库 `Aetik-yue/NZY`）
+- APK 必须带 SHA-256 校验；原生安装走 MethodChannel `com.lovespace.love_space/update`，路径白名单限定 `cacheDir/love_updates/update.apk`
+- 更新日志 `version/<x.y.z>/更新日志.md` 三段式：功能变更 / 升级兼容性 / 验证范围
+
+### 12.3 小说爬虫（data/crawler + CrawlRepository）
+- 多镜像源（笔趣阁系列），搜索三级降级 + 缓存；正文清洗走 `ContentCleaner`
+- 增量更新依赖 `NovelChapter.sourceChapterId` 去重 + 章节索引规范重排
+- 任何抓取失败必须可回滚（半成品小说/章节不得残留）
+- 请求统一走 `AppHttpClient`（重试/退避/UA 轮换/GBK 检测）
+
+### 12.4 游戏模块（features/games）
+- 结构：纯 Dart 模型/引擎（可测试）→ 页面 State + `Ticker` 帧循环 → `CustomPainter`
+- 帧循环首行检查 `mounted`；丢弃异常大 `dt`（后台恢复）；锁竖屏
+- 公路闪避唯一使用持久化（SharedPreferences 最高分）；游戏内状态可不走 Riverpod
+
+### 12.5 音乐模块（features/music）
+- 只扫描文件名以 `yyzm` 开头的专属录音（`MusicFilenamePolicy`）
+- 播放后端经 `AudioBackend` 抽象 + `audioBackendProvider` 注入（生产 `JustAudioBackend`，测试 `FakeAudioBackend`）
+- 权限只在打开音乐页时请求；日志不得输出本地文件路径
+
+---
+
+## 十三、常见问题
 
 ### Q: 如何添加新的页面/Tab？
-1. 在 `NavTab` 枚举中新增值（`pill_nav_bar.dart`）
-2. 在 `MainShell` 的 `IndexedStack.children` 中添加页面
-3. 在 `NavTabX` extension 中添加 `label` 和 `icon`
-4. 在 `data/providers/data_providers.dart` 添加相关 Provider（含 `currentTabProvider`）
+1. `NavTab` 枚举加值（`shared/widgets/pill_nav_bar.dart`）
+2. `NavTabX` 补 `label` / `icon`
+3. `MainShell.children` 加页面（IndexedStack 预构建全部 Tab，注意 widget_test override）
+4. 非 Tab 页面直接 `Navigator.push(MaterialPageRoute(...))`，并从「我的」页或全部功能页挂入口
 
 ### Q: 如何添加新的数据模型？
-1. 在 `data/models/` 创建 `@collection` 类
-2. 运行 `dart run build_runner build --delete-conflicting-outputs`
-3. 创建对应的 `XxxRepository`
-4. 在 `data/providers/data_providers.dart` 添加 Repository 和 Stream Provider
-5. 在 `isar_provider.dart` 的 `isarSchemas` 中添加 Schema
-6. 在 `seed_service.dart` 中添加种子数据（如需要）
+1. `data/models/` 创建 `@collection` 类（有默认值优先用初始化而非 `late`）
+2. `dart run build_runner build --delete-conflicting-outputs`
+3. 创建 `XxxRepository`（`writeTxn` + `watch(fireImmediately: true)`）
+4. `data_providers.dart` 添加 Repository / Stream / 衍生 Provider
+5. `isar_provider.dart` 的 `isarSchemas` 注册 Schema
+6. 需同步则在同步三层登记；**不要**加种子数据
+7. 补测试 + 更新 widget_test override
 
 ### Q: 如何添加新的交互功能？
-1. 确认 Repository 有所需的 CRUD 方法
-2. 在对应的 Provider 中添加状态（如需要）
-3. 创建表单 Widget（放在 `features/*/presentation/widgets/`）
-4. 使用 `showModalBottomSheet` 或 `showDialog` 弹出
-5. 表单提交后调用 Repository + AppSnackbar 反馈
-6. 更新测试
+1. 确认 Repository 有所需 CRUD；同步数据记得 markDeleted 等约定
+2. Provider 层加状态（若简单状态用 StateProvider）
+3. 表单 Widget 放 `features/*/presentation/widgets/`
+4. `showModalBottomSheet`（`isScrollControlled: true`）或 `showDialog`
+5. 提交后 Repository + `AppSnackbar`；删除走确认 + Undo
+6. 补充测试
 
 ---
 

@@ -7,6 +7,7 @@ import '../../anniversary/presentation/anniversary_page.dart';
 import '../../couple_fun/presentation/daily_fortune_page.dart';
 import '../../couple_fun/presentation/love_quiz_page.dart';
 import '../../games/breakout/breakout_page.dart';
+import '../../games/racing/racing_page.dart';
 import '../../games/tetris/tetris_page.dart';
 import '../../home/presentation/checkin_history_page.dart';
 import '../../home/presentation/timeline_all_page.dart';
@@ -95,6 +96,15 @@ class AllFeaturesPage extends ConsumerWidget {
             color: AppColors.accentTeal,
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const TetrisPage()),
+            ),
+          ),
+          _FeatureEntry(
+            icon: Icons.directions_car_rounded,
+            title: '公路闪避',
+            subtitle: '躲避车流，刷新最远纪录',
+            color: AppColors.accentGold,
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const RacingPage()),
             ),
           ),
           _FeatureEntry(

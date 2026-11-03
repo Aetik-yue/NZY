@@ -401,4 +401,53 @@ void main() {
     expect(photos.first.cloudPath, 'photos/XYZ789/photo-1.jpg');
     expect(photos.first.category, PhotoCategory.travel);
   });
+
+  test('照片删除墓碑同步到本机时同时清理本地文件', () async {
+    if (!isarOpened) {
+      markTestSkipped('Isar 原生库不可用，跳过同步引擎测试');
+      return;
+    }
+    final client = FakeCloudSyncClient();
+    client.rooms['TOM001'] = {
+      'code': 'TOM001',
+      'members': <String>['partner'],
+    };
+
+    // 本机已有此前下载的对方照片副本
+    final file = File('${testDirectory.path}/photo-1.jpg');
+    await file.writeAsString('fake-image');
+    final localTime = DateTime(2026, 5, 20, 10);
+    await isar.writeTxn(() async {
+      await isar.albumPhotos.put(AlbumPhoto()
+        ..date = DateTime(2026, 5, 20)
+        ..category = PhotoCategory.travel
+        ..gradientIndex = 0
+        ..filePath = file.path
+        ..cloudId = 'photo-1'
+        ..cloudPath = 'photos/TOM001/photo-1.jpg'
+        ..updatedAt = localTime);
+    });
+
+    // 对端删除后，云端墓碑的更新时间更新
+    client.docs.add(PairDoc(
+      cloudId: 'photo-1',
+      type: SyncDataType.photo,
+      roomId: 'TOM001',
+      ownerId: 'partner',
+      data: {
+        'date': DateTime(2026, 5, 20),
+        'category': 'travel',
+        'gradientIndex': 0,
+        'cloudPath': 'photos/TOM001/photo-1.jpg',
+      },
+      updatedAt: localTime.add(const Duration(hours: 1)),
+      deleted: true,
+    ));
+
+    final engine = SyncEngine(isar: isar, client: client);
+    await engine.joinRoom('TOM001'); // 入房即执行一次 syncOnce
+
+    expect(await isar.albumPhotos.where().findAll(), isEmpty);
+    expect(file.existsSync(), isFalse, reason: '墓碑删除后本地文件应被清理');
+  });
 }

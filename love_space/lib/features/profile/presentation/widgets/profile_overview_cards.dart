@@ -14,12 +14,20 @@ class ProfileStatsRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final days = ref.watch(daysTogetherProvider);
+    // 隐私开关与头部卡口径一致：隐藏时统计行同样不展示真实天数
+    final hideDays =
+        ref.watch(appSettingsProvider).valueOrNull?.hideDaysTogether ?? false;
     final photoCount = ref.watch(photoCountProvider);
     final wishStats = ref.watch(wishStatsProvider);
     final memoStats = ref.watch(memoStatsProvider);
     final activeMemos = memoStats.total - memoStats.done;
     final stats = <(String, String, Color)>[
-      ('$days', '相伴天数', AppColors.textPrimary),
+      // 未设置起始日期或已开启隐私开关时显示占位，不伪造/泄露天数
+      (
+        hideDays || days == null ? '--' : '$days',
+        '相伴天数',
+        AppColors.textPrimary
+      ),
       ('$photoCount', '相册照片', AppColors.accentRose),
       ('${wishStats.total}', '愿望', AppColors.accentRose),
       ('$activeMemos', '待完成', AppColors.accentRose),

@@ -107,6 +107,17 @@ void main() {
       expect(container.read(pomodoroTimerProvider).currentTag, '写作');
     });
 
+    test('新一轮专注传 tag=null：显式清空上一轮标签', () {
+      final ctrl = container.read(pomodoroTimerProvider.notifier);
+      ctrl.start(tag: '写作');
+      // skip 回到 idle（copyWith 语义下 currentTag 保留「写作」）
+      ctrl.skip();
+
+      ctrl.start(); // tag 为 null，应清空而不是沿用「写作」
+
+      expect(container.read(pomodoroTimerProvider).currentTag, isNull);
+    });
+
     test('running 时重复 start 为空操作（不重置 endTime）', () {
       final ctrl = container.read(pomodoroTimerProvider.notifier);
       ctrl.start();
@@ -209,9 +220,13 @@ void main() {
 
     test('第 4 次 focus 完成 -> longBreak', () async {
       final ctrl = container.read(pomodoroTimerProvider.notifier);
-      // 完成 4 轮 focus（每轮 start -> advance 25min -> onAppResumed）
+      // 完成 4 轮 focus（每轮 skip 休息 -> start -> advance 25min -> onAppResumed）
       for (var i = 0; i < 4; i++) {
-        ctrl.start(); // 从 idle（break idle 或初始 idle）开始新一轮 focus
+        // 上一轮完成后处于待休息 idle，跳过休息回到专注 idle
+        if (container.read(pomodoroTimerProvider).phase != FocusPhase.focus) {
+          ctrl.skip();
+        }
+        ctrl.start();
         fakeNow = fakeNow.add(const Duration(minutes: 25));
         await ctrl.onAppResumed();
       }
@@ -226,6 +241,9 @@ void main() {
     test('前 3 次 focus 完成 -> shortBreak，第 4 次 -> longBreak', () async {
       final ctrl = container.read(pomodoroTimerProvider.notifier);
       for (var i = 1; i <= 4; i++) {
+        if (container.read(pomodoroTimerProvider).phase != FocusPhase.focus) {
+          ctrl.skip();
+        }
         ctrl.start();
         fakeNow = fakeNow.add(const Duration(minutes: 25));
         await ctrl.onAppResumed();
@@ -394,6 +412,45 @@ void main() {
       expect(state.phase, FocusPhase.focus);
       expect(state.completedFocusCount, 1);
       expect(state.remainingSec, 25 * 60);
+    });
+
+    test('autoStartBreak=false：待休息 idle 点开始 -> 开始休息而非新一轮专注', () async {
+      final ctrl = container.read(pomodoroTimerProvider.notifier);
+      ctrl.start();
+      fakeNow = fakeNow.add(const Duration(minutes: 25));
+      await ctrl.onAppResumed(); // focus 完成 -> 待休息 idle（phase=shortBreak）
+
+      ctrl.start();
+
+      final state = container.read(pomodoroTimerProvider);
+      expect(state.status, TimerStatus.running);
+      expect(state.phase, FocusPhase.shortBreak);
+      expect(state.remainingSec, 5 * 60);
+      expect(state.endTime, fakeNow.add(const Duration(minutes: 5)));
+      // 休息不写专注记录
+      expect(fakeRepo.added, hasLength(1));
+    });
+
+    test('break 暂停后 start -> 从剩余时间恢复休息', () async {
+      final ctrl = container.read(pomodoroTimerProvider.notifier);
+      ctrl.start();
+      fakeNow = fakeNow.add(const Duration(minutes: 25));
+      await ctrl.onAppResumed(); // -> 待休息 idle
+      ctrl.start(); // 开始休息
+      fakeNow = fakeNow.add(const Duration(seconds: 30));
+      ctrl.pause();
+
+      fakeNow = fakeNow.add(const Duration(minutes: 2));
+      ctrl.start(); // 恢复休息
+
+      final state = container.read(pomodoroTimerProvider);
+      expect(state.status, TimerStatus.running);
+      expect(state.phase, FocusPhase.shortBreak);
+      expect(state.remainingSec, 5 * 60 - 30);
+      expect(
+        state.endTime,
+        fakeNow.add(const Duration(seconds: 5 * 60 - 30)),
+      );
     });
 
     test('autoStartFocus=true：break 完成后自动开始专注', () async {
