@@ -21,6 +21,11 @@ mixin _ReaderChapterFetcher on _ReaderProgress {
     if (idx != _currentChapterIndex) {
       setState(() => _currentChapterIndex = idx);
     }
+    // 全书进度通知（底部细进度条），无需 setState
+    if (_latestChapters.isNotEmpty) {
+      _scrollProgress.value =
+          ((idx + ratio) / _latestChapters.length).clamp(0.0, 1.0);
+    }
     _saveProgress(ratio);
   }
 
@@ -35,25 +40,19 @@ mixin _ReaderChapterFetcher on _ReaderProgress {
     if (_chapterLoadFailed) return;
     final novel = _novel;
     if (novel == null) return;
-    final sourceKey = novel.sourceKey;
-    final sourceUrl = chapter.sourceUrl;
-    if (sourceKey == null || sourceUrl == null || sourceUrl.isEmpty) {
-      setState(() {
-        _chapterLoadFailed = true;
-        _chapterLoadMessage = '本章暂无内容';
-      });
-      return;
-    }
     setState(() {
       _loadingChapterId = chapter.id;
       _chapterLoadFailed = false;
       _chapterLoadMessage = null;
     });
     try {
-      final content = await ref
-          .read(crawlRepositoryProvider)
-          .fetchChapterContent(
-              chapterUrl: sourceUrl, novelSourceKey: sourceKey);
+      // 本源直抓失败/为空时由 CrawlRepository 自动跨源兜底
+      // （按书名在其他启用源找回同章正文）
+      final content =
+          await ref.read(crawlRepositoryProvider).fetchChapterContentFor(
+                novelId: widget.novelId,
+                chapterIndex: chapter.chapterIndex,
+              );
       if (!mounted) return;
       if (content.isEmpty) {
         setState(() {
@@ -96,16 +95,13 @@ mixin _ReaderChapterFetcher on _ReaderProgress {
     if (chapter.content.isNotEmpty) return chapter;
     final novel = _novel;
     if (novel == null) return null;
-    final sourceKey = novel.sourceKey;
-    final sourceUrl = chapter.sourceUrl;
-    if (sourceKey == null || sourceUrl == null || sourceUrl.isEmpty) {
-      return null;
-    }
     try {
-      final content = await ref
-          .read(crawlRepositoryProvider)
-          .fetchChapterContent(
-              chapterUrl: sourceUrl, novelSourceKey: sourceKey);
+      // 本源直抓失败/为空时由 CrawlRepository 自动跨源兜底
+      final content =
+          await ref.read(crawlRepositoryProvider).fetchChapterContentFor(
+                novelId: widget.novelId,
+                chapterIndex: chapter.chapterIndex,
+              );
       if (content.isEmpty) return null;
       await ref
           .read(novelChapterRepositoryProvider)
@@ -216,6 +212,9 @@ mixin _ReaderChapterFetcher on _ReaderProgress {
   void dispose() {
     _saveTimer?.cancel();
     WakelockPlus.disable();
+    _removeChapterToast();
+    _pagePosition.dispose();
+    _scrollProgress.dispose();
     int chapterIndex = _currentChapterIndex;
     double ratio = _currentRatio();
     if (_settings?.pageMode == 0 && _scrollController.hasClients) {

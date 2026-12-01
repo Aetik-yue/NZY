@@ -8,16 +8,20 @@ class CrawlConfigRepository {
 
   /// 默认配置
   ///
-  /// 请求间隔从 1000ms 降至 500ms；章节正文由阅读器按需加载并自动预取下一章，
-  /// 加入书架阶段只预取首章，避免用户在真正开始阅读前等待 5 章网络请求。
-  static const int defaultIntervalMs = 500;
-  static const int defaultMaxRetries = 3;
+  /// 请求间隔：1000ms → 500ms → 250ms。间隔按 host 独立计时（AppHttpClient），
+  /// 同一站点最多 4 请求/秒，配合 UA 轮换仍在礼貌爬取范围；跨源并行不再互拖。
+  /// 重试次数 3 → 2：正文失败由阅读器按需重抓兜底，死链快速失败不拖住整批。
+  /// 章节正文由阅读器按需加载并自动预取下一章，加入书架阶段只预取首章。
+  static const int defaultIntervalMs = 250;
+  static const int defaultMaxRetries = 2;
   static const int defaultTimeoutMs = 15000;
   static const bool defaultRotateUserAgent = true;
   static const int defaultPrefetchChapters = 1;
 
-  /// 旧版本没有爬虫设置 UI，值 5 只能来自历史默认配置，可安全迁移。
+  /// 旧版本没有爬虫设置 UI，以下值只能来自历史默认配置，可安全迁移。
   static const int _legacyDefaultPrefetchChapters = 5;
+  static const int _legacyDefaultIntervalMs = 500;
+  static const int _legacyDefaultMaxRetries = 3;
 
   /// 默认硬广告短语（URL 子串由 ContentCleaner 内部的正则统一处理，不在此列表）
   static const List<String> defaultAdKeywords = [
@@ -60,8 +64,20 @@ class CrawlConfigRepository {
     return _isar.writeTxn(() async {
       final existing = await _isar.crawlConfigs.where().findFirst();
       if (existing != null) {
+        var migrated = false;
         if (existing.prefetchChapters == _legacyDefaultPrefetchChapters) {
           existing.prefetchChapters = defaultPrefetchChapters;
+          migrated = true;
+        }
+        if (existing.requestIntervalMs == _legacyDefaultIntervalMs) {
+          existing.requestIntervalMs = defaultIntervalMs;
+          migrated = true;
+        }
+        if (existing.maxRetries == _legacyDefaultMaxRetries) {
+          existing.maxRetries = defaultMaxRetries;
+          migrated = true;
+        }
+        if (migrated) {
           await _isar.crawlConfigs.put(existing);
         }
         return existing;

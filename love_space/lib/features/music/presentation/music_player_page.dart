@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/theme/app_colors.dart';
-import '../../../app/theme/app_text_styles.dart';
 import '../../../data/models/album_photo.dart';
 import '../../../data/providers/data_providers.dart';
 import '../models/music_song.dart';
@@ -12,12 +11,13 @@ import '../providers/music_library_provider.dart';
 import '../providers/music_player_provider.dart';
 import 'widgets/memory_photo_carousel.dart';
 import 'widgets/music_player_states.dart';
+import 'widgets/music_player_surface.dart';
 import 'widgets/music_player_widgets.dart';
 
 /// 全屏音乐播放页。
 ///
-/// 奶油粉背景中的“回忆唱片”：播放时轮播 App 内相册照片，照片不可用时回退到
-/// 歌曲封面；进度与播放控制保持音乐播放器的主视觉层级。
+/// 奶油粉环境光中的“回忆唱片”：唱片封套承载 App 相册照片，播放时轮播，
+/// 照片不可用时回退到歌曲封面；进度与播放控制保持清晰的主次层级。
 class MusicPlayerPage extends ConsumerStatefulWidget {
   const MusicPlayerPage({super.key});
 
@@ -105,19 +105,7 @@ class _MusicPlayerPageState extends ConsumerState<MusicPlayerPage>
         ).animate(_slideCtrl),
         child: Scaffold(
           backgroundColor: AppColors.bgPrimary,
-          body: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: RadialGradient(
-                center: Alignment.topRight,
-                radius: 1.15,
-                colors: [
-                  AppColors.accentPinkSoft.withValues(alpha: 0.72),
-                  AppColors.bgPrimary,
-                  AppColors.bgCream,
-                ],
-                stops: const [0, 0.48, 1],
-              ),
-            ),
+          body: MusicBackdrop(
             child: SafeArea(
               child: library.when(
                 loading: () => _stateContent(
@@ -150,8 +138,9 @@ class _MusicPlayerPageState extends ConsumerState<MusicPlayerPage>
   Widget _stateContent(Widget child) {
     return Column(
       children: [
-        _PlayerTopBar(
+        MusicTopBar(
           title: '回忆唱片',
+          status: '我们的专属声音',
           onClose: () => Navigator.of(context).pop(),
         ),
         Expanded(child: Center(child: child)),
@@ -164,41 +153,46 @@ class _MusicPlayerPageState extends ConsumerState<MusicPlayerPage>
     List<AlbumPhoto> albumPhotos,
   ) {
     final song = state.currentSong;
+    final playlistSize = state.playlist.length;
+    final trackLabel =
+        playlistSize == 0 ? '—' : '${state.currentIndex + 1} / $playlistSize';
+    final status = state.isLoading
+        ? '正在准备'
+        : state.isPlaying
+            ? '正在播放'
+            : '已暂停';
     return LayoutBuilder(
       builder: (context, constraints) {
-        final compact = constraints.maxHeight < 680;
+        final compact = constraints.maxHeight < 700;
         final sectionGap = compact ? AppColors.spacingSm : AppColors.spacingLg;
         return Column(
           children: [
-            _PlayerTopBar(
-              title: state.isLoading
-                  ? '正在准备'
-                  : state.isPlaying
-                      ? '正在播放'
-                      : '回忆唱片',
+            MusicTopBar(
+              title: '回忆唱片',
+              status: status,
               onClose: () => Navigator.of(context).pop(),
             ),
-            SizedBox(
-                height: compact ? AppColors.spacing2xs : AppColors.spacingXs),
             Expanded(
               child: Center(
                 child: Padding(
                   padding: EdgeInsets.symmetric(
                     horizontal: compact
-                        ? AppColors.spacing2xl
-                        : AppColors.spacing2xl + AppColors.spacingXs,
+                        ? AppColors.spacingXl
+                        : AppColors.spacing2xl + AppColors.spacingSm,
                   ),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(
-                      maxWidth: 360,
-                      maxHeight: 360,
+                      maxWidth: 336,
+                      maxHeight: 336,
                     ),
                     child: AspectRatio(
                       aspectRatio: 1,
-                      child: MemoryPhotoCarousel(
-                        photos: albumPhotos,
-                        song: song,
-                        isPlaying: state.isPlaying,
+                      child: MusicSleeve(
+                        child: MemoryPhotoCarousel(
+                          photos: albumPhotos,
+                          song: song,
+                          isPlaying: state.isPlaying,
+                        ),
                       ),
                     ),
                   ),
@@ -208,81 +202,24 @@ class _MusicPlayerPageState extends ConsumerState<MusicPlayerPage>
             SizedBox(height: sectionGap),
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 300),
-              child: Padding(
+              child: MusicSongHeading(
                 key: ValueKey<int?>(song?.id),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppColors.spacingXl,
-                ),
-                child: Column(
-                  children: [
-                    Text(
-                      song?.title ?? '',
-                      style: AppTextStyles.titleLarge,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: AppColors.spacing2xs),
-                    Text(
-                      song?.artist ?? '',
-                      style: AppTextStyles.bodySmall,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
-                ),
+                title: song?.title ?? '',
+                artist: song?.artist ?? '',
+                trackLabel: trackLabel,
               ),
             ),
             SizedBox(
-                height: compact ? AppColors.spacingXs : AppColors.spacingSm),
+                height: compact ? AppColors.spacingXs : AppColors.spacingMd),
             MusicProgressRow(state: state),
             SizedBox(
                 height: compact ? AppColors.spacingXs : AppColors.spacingMd),
             MusicControls(state: state),
             SizedBox(
-                height: compact ? AppColors.spacingXs : AppColors.spacingMd),
+                height: compact ? AppColors.spacingSm : AppColors.spacingMd),
           ],
         );
       },
-    );
-  }
-}
-
-class _PlayerTopBar extends StatelessWidget {
-  const _PlayerTopBar({required this.title, required this.onClose});
-
-  final String title;
-  final VoidCallback onClose;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 56,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Padding(
-              padding: const EdgeInsets.only(left: AppColors.spacingXs),
-              child: IconButton(
-                tooltip: '收起播放器',
-                onPressed: onClose,
-                icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 30),
-                color: AppColors.textPrimary,
-              ),
-            ),
-          ),
-          Text(
-            title,
-            style: AppTextStyles.bodySmall.copyWith(
-              color: AppColors.textPrimary,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

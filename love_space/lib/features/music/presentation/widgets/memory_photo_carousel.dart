@@ -225,7 +225,7 @@ class _CoverFrame extends StatelessWidget {
         border: Border.all(color: AppColors.borderSoft),
         boxShadow: const [
           BoxShadow(
-            color: AppColors.shadowPinkMedium,
+            color: AppColors.musicCoverShadow,
             blurRadius: 28,
             offset: Offset(0, 12),
             spreadRadius: -10,
@@ -238,7 +238,7 @@ class _CoverFrame extends StatelessWidget {
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(AppColors.radiusMd),
+        borderRadius: BorderRadius.circular(AppColors.radiusLg),
         child: child,
       ),
     );

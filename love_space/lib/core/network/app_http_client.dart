@@ -14,7 +14,7 @@ import 'user_agent_rotator.dart';
 /// - 自动重试（指数退避，仅对网络异常 / 5xx 重试）
 /// - 超时控制
 /// - User-Agent 轮换
-/// - 全局请求最小间隔（防爬频率限制）
+/// - 按 host 请求最小间隔（防爬频率限制；跨源并行互不拖慢，同源保持礼貌间隔）
 /// - 编码自动检测（UTF-8 / GBK）
 /// - 请求日志（debugPrint）
 class AppHttpClient {
@@ -31,7 +31,7 @@ class AppHttpClient {
   /// 最大重试次数
   final int maxRetries;
 
-  /// 全局请求最小间隔
+  /// 同一 host 的请求最小间隔
   final Duration minInterval;
 
   /// 是否轮换 User-Agent
@@ -39,8 +39,11 @@ class AppHttpClient {
 
   final http.Client _client = http.Client();
 
-  /// 上次请求时间（使用 Stopwatch 保证单调性）
-  final Stopwatch _requestStopwatch = Stopwatch();
+  /// 每个 host 的上次请求时间（使用 Stopwatch 保证单调性）
+  ///
+  /// 跨源搜索/多源并行时不同 host 之间不互相等待；同一 host 内仍保持
+  /// [minInterval] 礼貌间隔。
+  final Map<String, Stopwatch> _hostStopwatches = {};
 
   /// 执行 GET 请求，返回解码后的字符串
   Future<String> get(
@@ -84,15 +87,18 @@ class AppHttpClient {
         body: body, headers: mergedHeaders, gbkBody: false);
   }
 
-  /// 执行一次 UTF-8 表单 POST，不做重试。
+  /// 执行一次表单 POST，不做重试。
   ///
   /// 搜索端点本身就是可替换资源；失败时快速切源比反复请求同一端点更快，
   /// 也能避免无效站点把整次跨源搜索拖到几十秒。
+  ///
+  /// [gbkBody] 为 true 时表单值按 GBK 编码提交（笔趣阁系 jieqi 端点要求）。
   Future<String> postOnce(
     String url, {
     Map<String, String>? body,
     Map<String, String>? headers,
     Duration? timeoutOverride,
+    bool gbkBody = false,
   }) {
     final mergedHeaders = <String, String>{
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -102,7 +108,7 @@ class AppHttpClient {
       url,
       body: body,
       headers: mergedHeaders,
-      gbkBody: false,
+      gbkBody: gbkBody,
       timeoutOverride: timeoutOverride,
     );
   }
@@ -167,8 +173,9 @@ class AppHttpClient {
 
       attempt++;
       if (attempt < maxRetries) {
-        // 指数退避：1s, 2s, 4s...
-        final backoff = Duration(milliseconds: 1000 * (1 << (attempt - 1)));
+        // 指数退避：600ms, 1.2s...（正文失败由阅读器按需重抓兜底，
+        // 快速失败比长等待更划算；旧实现 1s/2s/4s 会让死链拖住整批预取）
+        final backoff = Duration(milliseconds: 600 * (1 << (attempt - 1)));
         await Future.delayed(backoff);
       }
     }
@@ -184,10 +191,11 @@ class AppHttpClient {
     bool gbkBody = false,
     Duration? timeoutOverride,
   }) async {
-    // 请求间隔控制
-    await _enforceMinInterval();
-
     final uri = Uri.parse(url);
+
+    // 请求间隔控制（按 host）
+    await _enforceMinInterval(uri);
+
     final requestHeaders = _buildHeaders(headers);
 
     final stopwatch = Stopwatch()..start();
@@ -376,15 +384,17 @@ class AppHttpClient {
     return match?.group(1);
   }
 
-  /// 强制请求最小间隔（使用单调计时器，不受系统时钟调整影响）
-  Future<void> _enforceMinInterval() async {
-    if (_requestStopwatch.isRunning) {
-      final elapsed = _requestStopwatch.elapsed;
+  /// 强制同一 host 的请求最小间隔（使用单调计时器，不受系统时钟调整影响）
+  Future<void> _enforceMinInterval(Uri uri) async {
+    final host = uri.host.isEmpty ? uri.toString() : uri.host;
+    final stopwatch = _hostStopwatches.putIfAbsent(host, Stopwatch.new);
+    if (stopwatch.isRunning) {
+      final elapsed = stopwatch.elapsed;
       if (elapsed < minInterval) {
         await Future.delayed(minInterval - elapsed);
       }
     }
-    _requestStopwatch
+    stopwatch
       ..reset()
       ..start();
   }
@@ -392,6 +402,7 @@ class AppHttpClient {
   /// 关闭客户端
   void close() {
     _client.close();
+    _hostStopwatches.clear();
   }
 }
 

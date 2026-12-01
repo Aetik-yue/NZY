@@ -19,6 +19,19 @@ import 'novel_chapter_repository.dart';
 import 'novel_repository.dart';
 import 'novel_source_repository.dart';
 
+/// 爬虫工厂签名（测试注入用；生产默认创建 BiqugeCrawler）
+typedef CrawlerFactory = BaseCrawler Function(
+  NovelSource source,
+  CrawlConfig config, {
+  required bool enableSearchEngineFallback,
+});
+
+/// 源健康度（纯内存记录，应用重启后重置）
+class _SourceHealth {
+  int consecutiveFailures = 0;
+  DateTime? lastFailureAt;
+}
+
 /// 爬取协调器
 ///
 /// 对外提供高层爬取接口，协调爬虫引擎、Repository 与配置。
@@ -29,6 +42,7 @@ class CrawlRepository {
     required this.sourceRepository,
     required this.configRepository,
     required this.logRepository,
+    this.crawlerFactory,
   });
 
   final NovelRepository novelRepository;
@@ -37,20 +51,37 @@ class CrawlRepository {
   final CrawlConfigRepository configRepository;
   final CrawlLogRepository logRepository;
 
-  /// 章节预取/更新并发数（小窗口并行）。
-  ///
-  /// 配合 [AppHttpClient.minInterval] 做整站礼貌限速：同一批内 N 章并发，
-  /// 批与批之间由 minInterval 保持间隔，兼顾速度与防封。
-  static const int _chapterFetchConcurrency = 5;
+  /// 可选的爬虫工厂（测试注入）；null 时使用默认 [BiqugeCrawler]
+  final CrawlerFactory? crawlerFactory;
 
-  /// 源优先级：前两项是当前实测响应稳定的主搜索源，其余仅作降级。
+  /// 章节预取/更新并发数（滑动窗口）。
+  ///
+  /// 配合 [AppHttpClient.minInterval] 的按 host 限速：窗口内始终保持 N 个
+  /// 在途请求，先完成者立即腾出槽位，兼顾速度与防封。
+  static const int _chapterFetchConcurrency = 8;
+
+  /// 源优先级：前两项是 2026-11 实测存活且站内搜索可用的源；
+  /// bqgbb 部分地区封锁（由健康度自动降级）；其余域名已死仅保留兼容。
   static const List<String> _sourcePriority = [
+    'bqgecc',
+    'bgq99',
     'bqgbb',
     'biquge',
-    'bqgecc',
     'bxwxorg',
     'biqumo',
   ];
+
+  /// 主源搜索截止：健康源通常 1-2s 返回，超时视为降级信号
+  static const Duration _searchPrimaryDeadline = Duration(seconds: 6);
+
+  /// 降级源搜索截止：给慢源更多机会
+  static const Duration _searchFallbackDeadline = Duration(seconds: 8);
+
+  /// 健康度降级阈值：连续失败次数
+  static const int _healthDemoteThreshold = 2;
+
+  /// 健康度降级窗口：最近失败在该窗口内才参与降级判断
+  static const Duration _healthDemoteWindow = Duration(minutes: 15);
 
   /// 同一关键词/分类短时间重复打开时直接复用结果，避免返回页面后再次爬站。
   static const Duration _positiveCacheTtl = Duration(minutes: 5);
@@ -116,40 +147,67 @@ class CrawlRepository {
     }
   }
 
-  /// 有界并发映射
+  // ──────── 源健康度 ────────
+
+  final Map<String, _SourceHealth> _sourceHealth = {};
+
+  /// 源请求成功（响应正常即算存活，空结果不算失败）
+  void _markSourceSuccess(String key) {
+    _sourceHealth.remove(key);
+  }
+
+  /// 源请求失败（网络异常/超时/HTTP 错误）
+  void _markSourceFailure(String key) {
+    final health = _sourceHealth.putIfAbsent(key, _SourceHealth.new);
+    health.consecutiveFailures++;
+    health.lastFailureAt = DateTime.now();
+  }
+
+  /// 源是否处于降级期（窗口内连续失败达阈值）
+  bool _isSourceDemoted(String key) {
+    final health = _sourceHealth[key];
+    if (health == null) return false;
+    if (health.consecutiveFailures < _healthDemoteThreshold) return false;
+    final last = health.lastFailureAt;
+    if (last == null) return false;
+    return DateTime.now().difference(last) < _healthDemoteWindow;
+  }
+
+  /// 有界并发映射（滑动窗口）
   ///
-  /// 将 [items] 按 [concurrency] 分批，每批内并发执行 [fn]，批与批之间串行。
-  /// 结果顺序与 [items] 一致。每批开始前检查取消；[fn] 抛出 [CancelledException]
-  /// 时立即向上传播（取消整批），其他异常需由 [fn] 自行捕获并返回兜底值，
-  /// 不中断批次。
+  /// 始终保持 [concurrency] 个在途任务：先完成的项立刻腾出槽位给后续项，
+  /// 避免"按批 barrier 等最慢项"的空转。结果顺序与 [items] 一致。每项开始
+  /// 前检查取消；[fn] 抛出 [CancelledException] 时向上传播（取消整个映射），
+  /// 其他异常需由 [fn] 自行捕获并返回兜底值，不中断其余项。
   Future<List<R>> _mapWithConcurrency<T, R>(
     List<T> items,
     int concurrency,
     Future<R> Function(T item, int index) fn,
   ) async {
     final results = List<R?>.filled(items.length, null);
-    for (var start = 0; start < items.length; start += concurrency) {
-      _checkCancelled();
-      final end = start + concurrency > items.length
-          ? items.length
-          : start + concurrency;
-      final batch = <Future<void>>[];
-      for (var i = start; i < end; i++) {
-        final index = i;
-        batch.add(fn(items[index], index).then((r) => results[index] = r));
+    var next = 0;
+    Future<void> worker() async {
+      while (next < items.length) {
+        final index = next++;
+        _checkCancelled();
+        results[index] = await fn(items[index], index);
       }
-      await Future.wait(batch);
     }
+
+    final workerCount = concurrency < items.length ? concurrency : items.length;
+    await Future.wait([
+      for (var i = 0; i < workerCount; i++) worker(),
+    ]);
     return results.cast<R>();
   }
 
   /// 搜索小说（主源优先，备用源按需启用）
   ///
-  /// 旧实现同时启动所有源，并让每个源各自执行搜索引擎兜底；最终
-  /// `Future.wait` 仍会等待最慢源。现在分为三级：
-  /// 1. 两个主源并发站内搜索；有结果立即返回；
-  /// 2. 主源无结果才并发探测备用源；
-  /// 3. 全部站内搜索为空时，只选择一个主源做搜索引擎兜底。
+  /// 三级降级：
+  /// 1. 健康度前 2 的主源并发站内搜索并**合并去重**（[ _searchPrimaryDeadline]
+  ///    截止）——合并结果比旧实现"首个命中即返回"召回更多镜像条目；
+  /// 2. 主源无结果才并发探测其余源（同样合并）；
+  /// 3. 全部站内搜索为空时，只选择一个源做搜索引擎兜底。
   Future<List<SearchResult>> search(String keyword) async {
     final normalized = keyword.trim();
     if (normalized.isEmpty) return [];
@@ -171,12 +229,14 @@ class CrawlRepository {
       primarySources,
       config,
       normalized,
+      deadline: _searchPrimaryDeadline,
     );
     if (results.isEmpty && fallbackSources.isNotEmpty) {
       results = await _searchSources(
         fallbackSources,
         config,
         normalized,
+        deadline: _searchFallbackDeadline,
       );
     }
     if (results.isEmpty) {
@@ -203,40 +263,46 @@ class CrawlRepository {
     return deduped;
   }
 
+  /// 并发搜索多个源并合并结果（保持源的优先顺序，供跨镜像去重）
+  ///
+  /// 每个源以 [deadline] 截止：超时/异常计入健康度失败并贡献空结果；
+  /// 源之间完全并行，同一源内部的礼貌限速由 [AppHttpClient] 按 host 保证。
   Future<List<SearchResult>> _searchSources(
     List<NovelSource> sources,
     CrawlConfig config,
-    String keyword,
-  ) async {
+    String keyword, {
+    required Duration deadline,
+  }) async {
     if (sources.isEmpty) return [];
 
-    final firstResult = Completer<List<SearchResult>>();
-    var remaining = sources.length;
-    for (final source in sources) {
-      unawaited(() async {
+    final resultsBySource =
+        await _mapWithConcurrency<NovelSource, List<SearchResult>>(
+      sources,
+      sources.length,
+      (source, _) async {
         try {
           final crawler = _createCrawler(
             source,
             config,
             enableSearchEngineFallback: false,
           );
-          return await crawler.search(keyword);
+          final results = await crawler.search(keyword).timeout(deadline);
+          _markSourceSuccess(source.key);
+          return results;
         } catch (e) {
+          _markSourceFailure(source.key);
           debugPrint('[CrawlRepository] 搜索失败 (${source.name}): $e');
           return <SearchResult>[];
         }
-      }()
-          .then((results) {
-        if (results.isNotEmpty && !firstResult.isCompleted) {
-          firstResult.complete(results);
-        }
-        remaining--;
-        if (remaining == 0 && !firstResult.isCompleted) {
-          firstResult.complete(<SearchResult>[]);
-        }
-      }));
+      },
+    );
+
+    // 按源的优先顺序合并（跨镜像去重时保留优先源结果）
+    final merged = <SearchResult>[];
+    for (final part in resultsBySource) {
+      merged.addAll(part);
     }
-    return firstResult.future;
+    return merged;
   }
 
   /// 按分类浏览小说（主源优先，备用源按需启用）
@@ -307,13 +373,15 @@ class CrawlRepository {
           );
           return await crawler.browseCategory(categoryId, page: page);
         } catch (e) {
+          _markSourceFailure(source.key);
           debugPrint('[CrawlRepository] 分类浏览失败 (${source.name}): $e');
           return <CategoryBook>[];
         }
       }()
           .then((results) {
-        if (results.isNotEmpty && !firstResult.isCompleted) {
-          firstResult.complete(results);
+        if (results.isNotEmpty) {
+          _markSourceSuccess(source.key);
+          if (!firstResult.isCompleted) firstResult.complete(results);
         }
         remaining--;
         if (remaining == 0 && !firstResult.isCompleted) {
@@ -355,7 +423,14 @@ class CrawlRepository {
       // 2. 抓取书籍详情
       _checkCancelled();
       onProgress?.call('正在获取书籍详情...', 0, 0);
-      final detail = await crawler.fetchBookDetail(sourceUrl);
+      final BookDetail detail;
+      try {
+        detail = await crawler.fetchBookDetail(sourceUrl);
+        _markSourceSuccess(source.key);
+      } catch (e) {
+        _markSourceFailure(source.key);
+        rethrow;
+      }
 
       // 3. 写入 Novel
       final novel = Novel()
@@ -488,7 +563,14 @@ class CrawlRepository {
       // 抓取最新详情
       _checkCancelled();
       onProgress?.call('正在获取最新章节列表...', 0, 0);
-      final detail = await crawler.fetchBookDetail(novel.sourceUrl!);
+      final BookDetail detail;
+      try {
+        detail = await crawler.fetchBookDetail(novel.sourceUrl!);
+        _markSourceSuccess(source.key);
+      } catch (e) {
+        _markSourceFailure(source.key);
+        rethrow;
+      }
 
       // 获取已有章节的 sourceChapterId 集合（用于去重）
       final existingChapters = await novelChapterRepository.getByNovel(novelId);
@@ -618,7 +700,7 @@ class CrawlRepository {
   /// 按需抓取单章正文（用于阅读器中章节内容为空时）
   ///
   /// [chapterUrl] 为章节内容页 URL，[novelSourceKey] 为小说关联的源 key。
-  /// 返回清洗后的正文文本。
+  /// 返回清洗后的正文文本。失败时计入源健康度后原样抛出。
   Future<String> fetchChapterContent({
     required String chapterUrl,
     required String novelSourceKey,
@@ -629,8 +711,122 @@ class CrawlRepository {
     }
     final config = await configRepository.getOrCreate();
     final crawler = _createCrawler(source, config);
-    final chapterContent = await crawler.fetchChapterContent(chapterUrl);
-    return chapterContent.content;
+    try {
+      final chapterContent = await crawler.fetchChapterContent(chapterUrl);
+      _markSourceSuccess(novelSourceKey);
+      return chapterContent.content;
+    } catch (e) {
+      _markSourceFailure(novelSourceKey);
+      rethrow;
+    }
+  }
+
+  /// 跨源兜底抓取章节正文（阅读器空章节/本源失败的恢复路径）
+  ///
+  /// 先按小说自身源直抓（章节 URL 仍可用时），失败或为空后依次在其他启用
+  /// 源搜索同书（书名归一化匹配），再按章号（中文/阿拉伯数字均可）或章节
+  /// 标题匹配同章并抓取正文。返回空字符串表示全部失败。
+  ///
+  /// 不写库：正文由阅读器经 NovelChapterRepository.updateContent 落库，
+  /// 章节仍保留原源 URL（协调器不直接写库的既有约定）。
+  Future<String> fetchChapterContentFor({
+    required int novelId,
+    required int chapterIndex,
+  }) async {
+    final novel = await novelRepository.getById(novelId);
+    if (novel == null) return '';
+    final chapters = await novelChapterRepository.getByNovel(novelId);
+    NovelChapter? chapter;
+    for (final c in chapters) {
+      if (c.chapterIndex == chapterIndex) {
+        chapter = c;
+        break;
+      }
+    }
+    if (chapter == null) return '';
+
+    // 1. 本源直抓
+    final sourceKey = novel.sourceKey;
+    final sourceUrl = chapter.sourceUrl;
+    if (sourceKey != null && sourceUrl != null && sourceUrl.isNotEmpty) {
+      try {
+        final content = await fetchChapterContent(
+          chapterUrl: sourceUrl,
+          novelSourceKey: sourceKey,
+        );
+        if (content.isNotEmpty) return content;
+      } catch (e) {
+        debugPrint('[CrawlRepository] 本源章节抓取失败 (${novel.title}): $e');
+      }
+    }
+
+    // 2. 跨源：按书名在其他启用源搜索同书同章
+    final sources = _orderSources(await sourceRepository.getEnabled())
+        .where((s) => s.key != sourceKey)
+        .toList();
+    if (sources.isEmpty) return '';
+
+    final config = await configRepository.getOrCreate();
+    final targetNumber = BiqugeCrawler.chapterNumberOf(chapter.title);
+    final normalizedTitle = _normalizeBookTitle(novel.title);
+
+    for (final source in sources) {
+      try {
+        final crawler = _createCrawler(
+          source,
+          config,
+          enableSearchEngineFallback: false,
+        );
+        final results =
+            await crawler.search(novel.title).timeout(_searchPrimaryDeadline);
+        if (results.isEmpty) continue;
+
+        // 同书匹配：书名归一化后相等（各源作者记录不齐，不参与匹配）
+        SearchResult? bookMatch;
+        for (final r in results) {
+          if (_normalizeBookTitle(r.title) == normalizedTitle) {
+            bookMatch = r;
+            break;
+          }
+        }
+        if (bookMatch == null) continue;
+
+        final detail = await crawler.fetchBookDetail(bookMatch.url);
+        _markSourceSuccess(source.key);
+
+        // 同章匹配：章号优先（跨镜像章节 URL 无关，只能靠标题），其次标题
+        ChapterRef? chapterMatch;
+        for (final ref in detail.chapters) {
+          final number = BiqugeCrawler.chapterNumberOf(ref.title);
+          if (targetNumber != null &&
+              number != null &&
+              number == targetNumber) {
+            chapterMatch = ref;
+            break;
+          }
+        }
+        if (chapterMatch == null && targetNumber == null) {
+          final expected = _normalizeChapterTitle(chapter.title);
+          for (final ref in detail.chapters) {
+            if (_normalizeChapterTitle(ref.title) == expected) {
+              chapterMatch = ref;
+              break;
+            }
+          }
+        }
+        if (chapterMatch == null) continue;
+
+        final chapterContent =
+            await crawler.fetchChapterContent(chapterMatch.url);
+        if (chapterContent.content.isNotEmpty) {
+          return chapterContent.content;
+        }
+      } catch (e) {
+        _markSourceFailure(source.key);
+        debugPrint('[CrawlRepository] 跨源兜底失败 (${source.name}): $e');
+      }
+    }
+    return '';
   }
 
   // ──────── 私有方法 ────────
@@ -682,7 +878,10 @@ class CrawlRepository {
     }
   }
 
-  /// 按已知可用性排序；未知自定义源保持原始相对顺序并排在已知源之后。
+  /// 按已知可用性 + 健康度排序。
+  ///
+  /// 健康源按静态优先级排列（未知自定义源排在已知源之后）；降级期内的源
+  /// （窗口内连续失败达阈值）整体移到末尾，死源不再占用搜索主源位。
   List<NovelSource> _orderSources(List<NovelSource> sources) {
     final priorities = <String, int>{
       for (var i = 0; i < _sourcePriority.length; i++) _sourcePriority[i]: i,
@@ -690,15 +889,26 @@ class CrawlRepository {
     final originalOrder = <String, int>{
       for (var i = 0; i < sources.length; i++) sources[i].key: i,
     };
-    final ordered = List<NovelSource>.from(sources);
-    ordered.sort((a, b) {
+    int compare(NovelSource a, NovelSource b) {
       final pa = priorities[a.key] ?? _sourcePriority.length;
       final pb = priorities[b.key] ?? _sourcePriority.length;
       final priorityComparison = pa.compareTo(pb);
       if (priorityComparison != 0) return priorityComparison;
       return originalOrder[a.key]!.compareTo(originalOrder[b.key]!);
-    });
-    return ordered;
+    }
+
+    final healthy = <NovelSource>[];
+    final demoted = <NovelSource>[];
+    for (final source in sources) {
+      if (_isSourceDemoted(source.key)) {
+        demoted.add(source);
+      } else {
+        healthy.add(source);
+      }
+    }
+    healthy.sort(compare);
+    demoted.sort(compare);
+    return [...healthy, ...demoted];
   }
 
   /// 跨镜像去重：标准化后的书名和作者均相同时，只保留优先源结果。
@@ -725,8 +935,7 @@ class CrawlRepository {
   }
 
   String _bookIdentity(String title, String author) {
-    final normalizedTitle =
-        title.replaceAll(RegExp(r'[《》\s]'), '').toLowerCase();
+    final normalizedTitle = _normalizeBookTitle(title);
     final normalizedAuthor = author
         .replaceAll(RegExp(r'^(作者|著者)\s*[:：]?\s*'), '')
         .replaceAll(RegExp(r'\s'), '')
@@ -734,12 +943,36 @@ class CrawlRepository {
     return '$normalizedTitle|$normalizedAuthor';
   }
 
-  /// 创建爬虫实例
+  /// 书名归一化：去书名号与空白，用于跨镜像同书识别
+  String _normalizeBookTitle(String title) =>
+      title.replaceAll(RegExp(r'[《》\s]'), '').toLowerCase();
+
+  /// 章节标题归一化：剥离"第N章"前缀与空白，用于跨源同章模糊匹配
+  ///
+  /// 跨镜像章节 URL 无关，标题形态也不同（"第1章 X" vs "第一章 X"），
+  /// 剥离章号前缀后比较剩余部分。
+  String _normalizeChapterTitle(String title) {
+    final stripped = title.replaceAll(
+      RegExp(r'^第\s*[0-9零〇一二两三四五六七八九十百千]+\s*[章回节]\s*'),
+      '',
+    );
+    return stripped.replaceAll(RegExp(r'\s'), '').toLowerCase();
+  }
+
+  /// 创建爬虫实例（测试可注入 [crawlerFactory]）
   BaseCrawler _createCrawler(
     NovelSource source,
     CrawlConfig config, {
     bool enableSearchEngineFallback = true,
   }) {
+    final factory = crawlerFactory;
+    if (factory != null) {
+      return factory(
+        source,
+        config,
+        enableSearchEngineFallback: enableSearchEngineFallback,
+      );
+    }
     final httpClient = _getHttpClient(config);
     final contentCleaner = ContentCleaner(adPhrases: config.adKeywords);
 

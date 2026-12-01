@@ -17,33 +17,48 @@ const ReaderSettingsSchema = CollectionSchema(
   name: r'ReaderSettings',
   id: -7089826136440672203,
   properties: {
-    r'bgTheme': PropertySchema(
+    r'animStyle': PropertySchema(
       id: 0,
+      name: r'animStyle',
+      type: IsarType.long,
+    ),
+    r'bgTheme': PropertySchema(
+      id: 1,
       name: r'bgTheme',
       type: IsarType.long,
     ),
+    r'brightness': PropertySchema(
+      id: 2,
+      name: r'brightness',
+      type: IsarType.double,
+    ),
     r'fontSize': PropertySchema(
-      id: 1,
+      id: 3,
       name: r'fontSize',
       type: IsarType.double,
     ),
     r'keepScreenOn': PropertySchema(
-      id: 2,
+      id: 4,
       name: r'keepScreenOn',
       type: IsarType.bool,
     ),
+    r'lastDayBgTheme': PropertySchema(
+      id: 5,
+      name: r'lastDayBgTheme',
+      type: IsarType.long,
+    ),
     r'lineHeight': PropertySchema(
-      id: 3,
+      id: 6,
       name: r'lineHeight',
       type: IsarType.double,
     ),
     r'pageMode': PropertySchema(
-      id: 4,
+      id: 7,
       name: r'pageMode',
       type: IsarType.long,
     ),
     r'paragraphSpacing': PropertySchema(
-      id: 5,
+      id: 8,
       name: r'paragraphSpacing',
       type: IsarType.double,
     )
@@ -77,12 +92,15 @@ void _readerSettingsSerialize(
   List<int> offsets,
   Map<Type, List<int>> allOffsets,
 ) {
-  writer.writeLong(offsets[0], object.bgTheme);
-  writer.writeDouble(offsets[1], object.fontSize);
-  writer.writeBool(offsets[2], object.keepScreenOn);
-  writer.writeDouble(offsets[3], object.lineHeight);
-  writer.writeLong(offsets[4], object.pageMode);
-  writer.writeDouble(offsets[5], object.paragraphSpacing);
+  writer.writeLong(offsets[0], object.animStyle);
+  writer.writeLong(offsets[1], object.bgTheme);
+  writer.writeDouble(offsets[2], object.brightness);
+  writer.writeDouble(offsets[3], object.fontSize);
+  writer.writeBool(offsets[4], object.keepScreenOn);
+  writer.writeLong(offsets[5], object.lastDayBgTheme);
+  writer.writeDouble(offsets[6], object.lineHeight);
+  writer.writeLong(offsets[7], object.pageMode);
+  writer.writeDouble(offsets[8], object.paragraphSpacing);
 }
 
 ReaderSettings _readerSettingsDeserialize(
@@ -92,13 +110,16 @@ ReaderSettings _readerSettingsDeserialize(
   Map<Type, List<int>> allOffsets,
 ) {
   final object = ReaderSettings();
-  object.bgTheme = reader.readLong(offsets[0]);
-  object.fontSize = reader.readDouble(offsets[1]);
+  object.animStyle = reader.readLong(offsets[0]);
+  object.bgTheme = reader.readLong(offsets[1]);
+  object.brightness = reader.readDouble(offsets[2]);
+  object.fontSize = reader.readDouble(offsets[3]);
   object.id = id;
-  object.keepScreenOn = reader.readBool(offsets[2]);
-  object.lineHeight = reader.readDouble(offsets[3]);
-  object.pageMode = reader.readLong(offsets[4]);
-  object.paragraphSpacing = reader.readDouble(offsets[5]);
+  object.keepScreenOn = reader.readBool(offsets[4]);
+  object.lastDayBgTheme = reader.readLong(offsets[5]);
+  object.lineHeight = reader.readDouble(offsets[6]);
+  object.pageMode = reader.readLong(offsets[7]);
+  object.paragraphSpacing = reader.readDouble(offsets[8]);
   return object;
 }
 
@@ -112,14 +133,20 @@ P _readerSettingsDeserializeProp<P>(
     case 0:
       return (reader.readLong(offset)) as P;
     case 1:
-      return (reader.readDouble(offset)) as P;
+      return (reader.readLong(offset)) as P;
     case 2:
-      return (reader.readBool(offset)) as P;
+      return (reader.readDouble(offset)) as P;
     case 3:
       return (reader.readDouble(offset)) as P;
     case 4:
-      return (reader.readLong(offset)) as P;
+      return (reader.readBool(offset)) as P;
     case 5:
+      return (reader.readLong(offset)) as P;
+    case 6:
+      return (reader.readDouble(offset)) as P;
+    case 7:
+      return (reader.readLong(offset)) as P;
+    case 8:
       return (reader.readDouble(offset)) as P;
     default:
       throw IsarError('Unknown property with id $propertyId');
@@ -223,6 +250,62 @@ extension ReaderSettingsQueryWhere
 extension ReaderSettingsQueryFilter
     on QueryBuilder<ReaderSettings, ReaderSettings, QFilterCondition> {
   QueryBuilder<ReaderSettings, ReaderSettings, QAfterFilterCondition>
+      animStyleEqualTo(int value) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'animStyle',
+        value: value,
+      ));
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterFilterCondition>
+      animStyleGreaterThan(
+    int value, {
+    bool include = false,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        include: include,
+        property: r'animStyle',
+        value: value,
+      ));
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterFilterCondition>
+      animStyleLessThan(
+    int value, {
+    bool include = false,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.lessThan(
+        include: include,
+        property: r'animStyle',
+        value: value,
+      ));
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterFilterCondition>
+      animStyleBetween(
+    int lower,
+    int upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.between(
+        property: r'animStyle',
+        lower: lower,
+        includeLower: includeLower,
+        upper: upper,
+        includeUpper: includeUpper,
+      ));
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterFilterCondition>
       bgThemeEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(FilterCondition.equalTo(
@@ -274,6 +357,72 @@ extension ReaderSettingsQueryFilter
         includeLower: includeLower,
         upper: upper,
         includeUpper: includeUpper,
+      ));
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterFilterCondition>
+      brightnessEqualTo(
+    double value, {
+    double epsilon = Query.epsilon,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'brightness',
+        value: value,
+        epsilon: epsilon,
+      ));
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterFilterCondition>
+      brightnessGreaterThan(
+    double value, {
+    bool include = false,
+    double epsilon = Query.epsilon,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        include: include,
+        property: r'brightness',
+        value: value,
+        epsilon: epsilon,
+      ));
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterFilterCondition>
+      brightnessLessThan(
+    double value, {
+    bool include = false,
+    double epsilon = Query.epsilon,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.lessThan(
+        include: include,
+        property: r'brightness',
+        value: value,
+        epsilon: epsilon,
+      ));
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterFilterCondition>
+      brightnessBetween(
+    double lower,
+    double upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+    double epsilon = Query.epsilon,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.between(
+        property: r'brightness',
+        lower: lower,
+        includeLower: includeLower,
+        upper: upper,
+        includeUpper: includeUpper,
+        epsilon: epsilon,
       ));
     });
   }
@@ -405,6 +554,62 @@ extension ReaderSettingsQueryFilter
       return query.addFilterCondition(FilterCondition.equalTo(
         property: r'keepScreenOn',
         value: value,
+      ));
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterFilterCondition>
+      lastDayBgThemeEqualTo(int value) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'lastDayBgTheme',
+        value: value,
+      ));
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterFilterCondition>
+      lastDayBgThemeGreaterThan(
+    int value, {
+    bool include = false,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        include: include,
+        property: r'lastDayBgTheme',
+        value: value,
+      ));
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterFilterCondition>
+      lastDayBgThemeLessThan(
+    int value, {
+    bool include = false,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.lessThan(
+        include: include,
+        property: r'lastDayBgTheme',
+        value: value,
+      ));
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterFilterCondition>
+      lastDayBgThemeBetween(
+    int lower,
+    int upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.between(
+        property: r'lastDayBgTheme',
+        lower: lower,
+        includeLower: includeLower,
+        upper: upper,
+        includeUpper: includeUpper,
       ));
     });
   }
@@ -606,6 +811,19 @@ extension ReaderSettingsQueryLinks
 
 extension ReaderSettingsQuerySortBy
     on QueryBuilder<ReaderSettings, ReaderSettings, QSortBy> {
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterSortBy> sortByAnimStyle() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'animStyle', Sort.asc);
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterSortBy>
+      sortByAnimStyleDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'animStyle', Sort.desc);
+    });
+  }
+
   QueryBuilder<ReaderSettings, ReaderSettings, QAfterSortBy> sortByBgTheme() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'bgTheme', Sort.asc);
@@ -616,6 +834,20 @@ extension ReaderSettingsQuerySortBy
       sortByBgThemeDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'bgTheme', Sort.desc);
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterSortBy>
+      sortByBrightness() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'brightness', Sort.asc);
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterSortBy>
+      sortByBrightnessDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'brightness', Sort.desc);
     });
   }
 
@@ -643,6 +875,20 @@ extension ReaderSettingsQuerySortBy
       sortByKeepScreenOnDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'keepScreenOn', Sort.desc);
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterSortBy>
+      sortByLastDayBgTheme() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'lastDayBgTheme', Sort.asc);
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterSortBy>
+      sortByLastDayBgThemeDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'lastDayBgTheme', Sort.desc);
     });
   }
 
@@ -690,6 +936,19 @@ extension ReaderSettingsQuerySortBy
 
 extension ReaderSettingsQuerySortThenBy
     on QueryBuilder<ReaderSettings, ReaderSettings, QSortThenBy> {
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterSortBy> thenByAnimStyle() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'animStyle', Sort.asc);
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterSortBy>
+      thenByAnimStyleDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'animStyle', Sort.desc);
+    });
+  }
+
   QueryBuilder<ReaderSettings, ReaderSettings, QAfterSortBy> thenByBgTheme() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'bgTheme', Sort.asc);
@@ -700,6 +959,20 @@ extension ReaderSettingsQuerySortThenBy
       thenByBgThemeDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'bgTheme', Sort.desc);
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterSortBy>
+      thenByBrightness() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'brightness', Sort.asc);
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterSortBy>
+      thenByBrightnessDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'brightness', Sort.desc);
     });
   }
 
@@ -739,6 +1012,20 @@ extension ReaderSettingsQuerySortThenBy
       thenByKeepScreenOnDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'keepScreenOn', Sort.desc);
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterSortBy>
+      thenByLastDayBgTheme() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'lastDayBgTheme', Sort.asc);
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QAfterSortBy>
+      thenByLastDayBgThemeDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'lastDayBgTheme', Sort.desc);
     });
   }
 
@@ -786,9 +1073,23 @@ extension ReaderSettingsQuerySortThenBy
 
 extension ReaderSettingsQueryWhereDistinct
     on QueryBuilder<ReaderSettings, ReaderSettings, QDistinct> {
+  QueryBuilder<ReaderSettings, ReaderSettings, QDistinct>
+      distinctByAnimStyle() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'animStyle');
+    });
+  }
+
   QueryBuilder<ReaderSettings, ReaderSettings, QDistinct> distinctByBgTheme() {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(r'bgTheme');
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QDistinct>
+      distinctByBrightness() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'brightness');
     });
   }
 
@@ -802,6 +1103,13 @@ extension ReaderSettingsQueryWhereDistinct
       distinctByKeepScreenOn() {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(r'keepScreenOn');
+    });
+  }
+
+  QueryBuilder<ReaderSettings, ReaderSettings, QDistinct>
+      distinctByLastDayBgTheme() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'lastDayBgTheme');
     });
   }
 
@@ -834,9 +1142,21 @@ extension ReaderSettingsQueryProperty
     });
   }
 
+  QueryBuilder<ReaderSettings, int, QQueryOperations> animStyleProperty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'animStyle');
+    });
+  }
+
   QueryBuilder<ReaderSettings, int, QQueryOperations> bgThemeProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addPropertyName(r'bgTheme');
+    });
+  }
+
+  QueryBuilder<ReaderSettings, double, QQueryOperations> brightnessProperty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'brightness');
     });
   }
 
@@ -849,6 +1169,12 @@ extension ReaderSettingsQueryProperty
   QueryBuilder<ReaderSettings, bool, QQueryOperations> keepScreenOnProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addPropertyName(r'keepScreenOn');
+    });
+  }
+
+  QueryBuilder<ReaderSettings, int, QQueryOperations> lastDayBgThemeProperty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'lastDayBgTheme');
     });
   }
 

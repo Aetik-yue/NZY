@@ -4,6 +4,8 @@ part of 'novel_reader_page.dart';
 ///
 /// on _ReaderChapterFetcher，可访问进度与抓取 mixin 的全部成员。
 mixin _ReaderInteraction on _ReaderChapterFetcher {
+  OverlayEntry? _chapterToast;
+
   void _handleRegionTap(double dx, double width) {
     final third = width / 3;
     if (dx < third) {
@@ -13,6 +15,36 @@ mixin _ReaderInteraction on _ReaderChapterFetcher {
     } else {
       setState(() => _showToolbars = !_showToolbars);
     }
+  }
+
+  /// 切章提示浮层：「第 N 章 · 章节名」居中显示 1.2 秒后淡出
+  ///
+  /// 跳章/手动切章时调用（恢复进度与滚动追加不触发）。重复调用先移除旧浮层。
+  void _showChapterToast(String chapterTitle) {
+    _removeChapterToast();
+    final theme = _settings?.bgTheme ?? 0;
+    final textColor = AppColors.readerTextOn(theme);
+    final overlay = Overlay.of(context, rootOverlay: true);
+    final entry = OverlayEntry(
+      builder: (_) => Positioned.fill(
+        child: IgnorePointer(
+          child: Center(
+            child: _ChapterToast(textColor: textColor, label: chapterTitle),
+          ),
+        ),
+      ),
+    );
+    overlay.insert(entry);
+    _chapterToast = entry;
+    Future.delayed(const Duration(milliseconds: 1200), () {
+      _removeChapterToast();
+    });
+  }
+
+  @override
+  void _removeChapterToast() {
+    _chapterToast?.remove();
+    _chapterToast = null;
   }
 
   void _previous() {
@@ -107,6 +139,62 @@ mixin _ReaderInteraction on _ReaderChapterFetcher {
       loadFailed: _chapterLoadFailed,
       loadMessage: _chapterLoadMessage,
       onRetry: _retryChapter,
+    );
+  }
+}
+
+/// 切章提示浮层内容（淡入淡出，纯展示）
+class _ChapterToast extends StatefulWidget {
+  final Color textColor;
+  final String label;
+
+  const _ChapterToast({required this.textColor, required this.label});
+
+  @override
+  State<_ChapterToast> createState() => _ChapterToastState();
+}
+
+class _ChapterToastState extends State<_ChapterToast>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1200),
+    );
+    _controller.forward();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // 前 10% 淡入，最后 25% 淡出
+    final opacity = TweenSequence<double>([
+      TweenSequenceItem(tween: Tween(begin: 0.0, end: 1.0), weight: 10),
+      TweenSequenceItem(tween: ConstantTween(1.0), weight: 65),
+      TweenSequenceItem(tween: Tween(begin: 1.0, end: 0.0), weight: 25),
+    ]).animate(_controller);
+    return FadeTransition(
+      opacity: opacity,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.55),
+          borderRadius: BorderRadius.circular(AppColors.radiusPill),
+        ),
+        child: Text(
+          widget.label,
+          style: AppTextStyles.body.copyWith(color: Colors.white),
+        ),
+      ),
     );
   }
 }

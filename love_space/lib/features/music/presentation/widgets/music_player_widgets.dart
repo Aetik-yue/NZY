@@ -5,10 +5,11 @@ import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_text_styles.dart';
 import '../../../../shared/widgets/app_snackbar.dart';
 import '../../providers/music_player_provider.dart';
+import 'music_player_surface.dart';
 import 'playlist_sheet.dart';
 
-const _kPlayButtonSize = 72.0;
-const _kSkipButtonSize = 56.0;
+const _kPlayButtonSize = 80.0;
+const _kSkipButtonSize = 52.0;
 
 /// 进度条行：拖动中仅预览，松手后执行一次 seek。
 class MusicProgressRow extends ConsumerStatefulWidget {
@@ -37,12 +38,14 @@ class _MusicProgressRowState extends ConsumerState<MusicProgressRow> {
           SliderTheme(
             data: SliderTheme.of(context).copyWith(
               trackHeight: 3,
-              activeTrackColor: AppColors.accentRose,
-              inactiveTrackColor: AppColors.accentPinkSoft,
+              activeTrackColor: AppColors.textPrimary,
+              inactiveTrackColor:
+                  AppColors.accentPinkSoft.withValues(alpha: 0.6),
               thumbColor: AppColors.accentRose,
               overlayColor: AppColors.shadowPinkMedium,
               thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-              overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 18),
+              showValueIndicator: ShowValueIndicator.never,
             ),
             child: Slider(
               value: total > 0 ? seconds / total : 0,
@@ -184,29 +187,20 @@ class MusicControls extends ConsumerWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              TextButton.icon(
-                onPressed: () {
+              MusicSecondaryAction(
+                icon: _playModeIcon(state.playMode),
+                label: _playModeLabel(state.playMode),
+                selected: state.playMode != PlayMode.sequence,
+                onTap: () {
                   controller.togglePlayMode();
                   final mode = ref.read(musicPlayerProvider).playMode;
                   AppSnackbar.show(context, _playModeLabel(mode));
                 },
-                icon: Icon(_playModeIcon(state.playMode), size: 22),
-                label: Text(_playModeLabel(state.playMode)),
-                style: TextButton.styleFrom(
-                  foregroundColor: state.playMode == PlayMode.sequence
-                      ? AppColors.textSecondary
-                      : AppColors.accentRose,
-                  minimumSize: const Size(48, 48),
-                ),
               ),
-              TextButton.icon(
-                onPressed: () => PlaylistSheet.show(context),
-                icon: const Icon(Icons.queue_music_rounded, size: 22),
-                label: const Text('我们的歌'),
-                style: TextButton.styleFrom(
-                  foregroundColor: AppColors.textSecondary,
-                  minimumSize: const Size(48, 48),
-                ),
+              MusicSecondaryAction(
+                icon: Icons.queue_music_rounded,
+                label: '我们的歌 · ${state.playlist.length}',
+                onTap: () => PlaylistSheet.show(context),
               ),
             ],
           ),

@@ -115,14 +115,28 @@ class _MusicStateCard extends StatelessWidget {
             ),
             if (actionLabel != null && onAction != null) ...[
               const SizedBox(height: AppColors.spacingXl),
-              FilledButton(
-                onPressed: onAction,
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.accentRose,
-                  foregroundColor: AppColors.textOnPink,
-                  minimumSize: const Size(120, 48),
+              Container(
+                decoration: BoxDecoration(
+                  gradient: AppColors.pinkButtonGradient,
+                  borderRadius: BorderRadius.circular(AppColors.radiusButton),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: AppColors.shadowPink,
+                      blurRadius: 16,
+                      offset: Offset(0, 6),
+                      spreadRadius: -6,
+                    ),
+                  ],
                 ),
-                child: Text(actionLabel!),
+                child: FilledButton(
+                  onPressed: onAction,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.accentRose,
+                    foregroundColor: AppColors.textOnPink,
+                    minimumSize: const Size(120, 48),
+                  ),
+                  child: Text(actionLabel!),
+                ),
               ),
             ],
           ],

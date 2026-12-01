@@ -132,6 +132,34 @@ class AppColors {
     LinearGradient(colors: [Color(0xFFFF8FB1), Color(0xFFFF6B9D)]),
   ];
 
+  /// 音乐播放器暖色环境光（顶部奶油粉 → 浅腮红）
+  static const musicAmbientGradient = RadialGradient(
+    center: Alignment.topRight,
+    radius: 1.35,
+    colors: [AppColors.bgBlush, AppColors.bgPrimary, AppColors.bgCream],
+    stops: [0, 0.58, 1],
+  );
+
+  /// 音乐播放器封套衬纸（封面后方的暖色层次）
+  static const musicSleeveGradient = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [AppColors.accentPeach, AppColors.accentPinkSoft],
+  );
+
+  /// 音乐迷你播放条表面（白色 → 浅腮红）
+  static const musicMiniGradient = LinearGradient(
+    begin: Alignment.centerLeft,
+    end: Alignment.centerRight,
+    colors: [Color(0xF5FFFFFF), Color(0xF0FFF0F2)],
+  );
+
+  /// 音乐控件半透明表面
+  static const musicSurface = Color(0xFFFFF8FB);
+
+  /// 音乐封面相框阴影
+  static const musicCoverShadow = Color(0x33A14E78);
+
   /// 小说封面色板（按书名哈希取色占位，见 CrawlRepository）
   static const coverPalette = <Color>[
     accentRose,
@@ -146,6 +174,7 @@ class AppColors {
   static const radiusButton = 50.0;
   static const radiusMd = 16.0;
   static const radiusSm = 12.0;
+  static const radiusLg = 20.0;
   static const radiusXs = 8.0;
   static const radiusPill = 26.0;
   static const radiusTab = 36.0;

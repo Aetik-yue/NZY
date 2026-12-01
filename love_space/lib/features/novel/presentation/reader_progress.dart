@@ -12,6 +12,15 @@ mixin _ReaderProgress on ConsumerState<NovelReaderPage> {
   set _currentChapterIndex(int v);
   ScrollController get _scrollController;
   PageController get _pageController;
+
+  /// 翻页模式连续页位置（0..n，驱动覆盖/无动画转场）
+  ValueNotifier<double> get _pagePosition;
+
+  /// 滚动模式全书进度（0..1，驱动底部细进度条）
+  ValueNotifier<double> get _scrollProgress;
+
+  /// 移除切章提示浮层（dispose 时调用）
+  void _removeChapterToast();
   bool get _showToolbars;
   set _showToolbars(bool v);
   void _schedulePostFrameWork();
@@ -156,6 +165,8 @@ mixin _ReaderProgress on ConsumerState<NovelReaderPage> {
     double availWidth,
     double availHeight,
   ) {
+    // 首页为章节标题预留高度（渲染层同高渲染，见 reader_page_mode）
+    final headerHeight = firstPageHeaderHeight(settings.fontSize);
     if (_pages.isEmpty ||
         _paginateContent != content ||
         _paginateWidth != availWidth ||
@@ -170,6 +181,7 @@ mixin _ReaderProgress on ConsumerState<NovelReaderPage> {
         settings.fontSize,
         settings.lineHeight,
         settings.paragraphSpacing,
+        firstPageHeaderHeight: headerHeight,
       );
       _paginateContent = content;
       _paginateWidth = availWidth;

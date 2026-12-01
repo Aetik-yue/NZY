@@ -38,6 +38,24 @@ class AppTextStyles {
         fontFamily: cjkFontFamily,
       );
 
+  /// 音乐播放器当前曲目标题 24px Bold
+  static TextStyle get playerTitle => const TextStyle(
+        fontSize: 24,
+        fontWeight: FontWeight.w700,
+        color: AppColors.textPrimary,
+        height: 1.25,
+        fontFamily: cjkFontFamily,
+      );
+
+  /// 音乐播放器状态小字 11px Medium
+  static TextStyle get playerEyebrow => const TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 1.2,
+        color: AppColors.accentRose,
+        fontFamily: cjkFontFamily,
+      );
+
   /// 卡片小标题（音乐卡标题）14px Bold
   static TextStyle get titleXs => const TextStyle(
         fontSize: 14,

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import '../../../app/theme/app_colors.dart';
+import '../../../app/theme/app_text_styles.dart';
 import '../../../data/providers/data_providers.dart';
 import '../../../data/models/novel.dart';
 import '../../../data/models/novel_chapter.dart';
@@ -61,6 +62,12 @@ class _NovelReaderPageState extends ConsumerState<NovelReaderPage>
   ReaderSettings? _settings;
   @override
   List<NovelChapter> _latestChapters = [];
+
+  @override
+  final ValueNotifier<double> _pagePosition = ValueNotifier<double>(0);
+
+  @override
+  final ValueNotifier<double> _scrollProgress = ValueNotifier<double>(0);
 
   /// post-frame 调度守卫（恢复进度 / 抓取正文 / 预取，仅每帧注册一次）
   bool _postFrameScheduled = false;
@@ -129,6 +136,27 @@ class _NovelReaderPageState extends ConsumerState<NovelReaderPage>
     });
   }
 
+  /// 日间/夜间快捷切换（夜间 → 回日间记忆主题；日间 → 记住当前再进夜间）
+  Future<void> _toggleDayNight() async {
+    final s = _settings;
+    if (s == null) return;
+    if (s.bgTheme == 4) {
+      s.bgTheme = s.lastDayBgTheme.clamp(0, 3);
+    } else {
+      s.lastDayBgTheme = s.bgTheme;
+      s.bgTheme = 4;
+    }
+    await ref.read(readerSettingsRepositoryProvider).save(s);
+  }
+
+  /// 显式跳章（目录/滑条/上一章/下一章），附带切章提示浮层
+  void _jumpToChapter(int index, List<NovelChapter> chapters) {
+    _goToChapter(index, chapters);
+    if (chapters.isEmpty) return;
+    final clamped = index.clamp(0, chapters.length - 1);
+    _showChapterToast('第 ${clamped + 1} 章 ${chapters[clamped].title}');
+  }
+
   @override
   Widget build(BuildContext context) {
     final chaptersAsync = ref.watch(chaptersProvider(widget.novelId));
@@ -192,28 +220,68 @@ class _NovelReaderPageState extends ConsumerState<NovelReaderPage>
     } else {
       readingArea = LayoutBuilder(
         builder: (context, constraints) {
+          // 预留每页页脚（页码）高度；首页标题预留由分页器按 fontSize 处理。
+          // 另留一行安全边距：吸收字体回退等造成的行高度量残差（实测 ~20px），
+          // 保证任何内容下渲染高度不超过分页计算。
           final availWidth = constraints.maxWidth - 48;
-          final availHeight = constraints.maxHeight - 48;
+          final availHeight = constraints.maxHeight -
+              pageFooterHeight -
+              settings.fontSize * settings.lineHeight;
           final pages =
               _computePages(content, settings, availWidth, availHeight);
-          return ReaderPageMode(
-            settings: settings,
-            textColor: textColor,
-            pages: pages,
-            isLastChapter: effectiveIndex >= chapters.length - 1,
-            controller: _pageController,
-            onPageChanged: _onPageChanged,
-            onChapterEnd: () =>
-                _handleNextChapterPage(chapters, effectiveIndex),
-            onChapterEndRetry: _autoAdvanceFailed
-                ? () => _handleNextChapterPage(chapters, effectiveIndex)
-                : null,
-            autoAdvancing: _autoAdvancing,
-            autoAdvanceFailed: _autoAdvanceFailed,
+          return NotificationListener<ScrollNotification>(
+            onNotification: (n) {
+              // 桥接连续页位置给覆盖/无动画转场
+              final metrics = n.metrics;
+              final p = metrics is PageMetrics ? metrics.page : null;
+              if (p != null && _pagePosition.value != p) {
+                _pagePosition.value = p;
+              }
+              return false;
+            },
+            child: ReaderPageMode(
+              settings: settings,
+              textColor: textColor,
+              backgroundColor: bg,
+              pages: pages,
+              chapterTitle: chapterTitle,
+              pagePosition: _pagePosition,
+              isLastChapter: effectiveIndex >= chapters.length - 1,
+              controller: _pageController,
+              onPageChanged: _onPageChanged,
+              onChapterEnd: () =>
+                  _handleNextChapterPage(chapters, effectiveIndex),
+              onChapterEndRetry: _autoAdvanceFailed
+                  ? () => _handleNextChapterPage(chapters, effectiveIndex)
+                  : null,
+              autoAdvancing: _autoAdvancing,
+              autoAdvanceFailed: _autoAdvanceFailed,
+            ),
           );
         },
       );
     }
+
+    // 滚动模式：底部悬浮全书进度细条（番茄式），菜单打开时不显示
+    final Widget scrollProgressBar = (settings.pageMode == 0 && !_showToolbars)
+        ? Positioned(
+            left: 24,
+            right: 24,
+            bottom: paddingBottom + 4,
+            child: IgnorePointer(
+              child: ValueListenableBuilder<double>(
+                valueListenable: _scrollProgress,
+                builder: (_, value, __) => LinearProgressIndicator(
+                  value: value,
+                  minHeight: 2,
+                  backgroundColor: textColor.withValues(alpha: 0.15),
+                  color: AppColors.accentRose,
+                  borderRadius: BorderRadius.circular(1),
+                ),
+              ),
+            ),
+          )
+        : const SizedBox.shrink();
 
     return Scaffold(
       backgroundColor: bg,
@@ -231,6 +299,17 @@ class _NovelReaderPageState extends ConsumerState<NovelReaderPage>
               child: readingArea,
             ),
           ),
+          // 亮度遮罩（叠加在正文上、工具栏下，不挡手势）
+          if (settings.brightness < 1.0)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Container(
+                  color:
+                      Colors.black.withValues(alpha: 1 - settings.brightness),
+                ),
+              ),
+            ),
+          if (settings.pageMode == 0) scrollProgressBar,
           if (_showToolbars)
             Positioned(
               top: 0,
@@ -238,13 +317,15 @@ class _NovelReaderPageState extends ConsumerState<NovelReaderPage>
               right: 0,
               child: ReaderTopBar(
                 theme: theme,
+                bookTitle: _novel?.title ?? '',
                 title: chapterTitle,
+                onToggleDayNight: _toggleDayNight,
                 onBack: () => Navigator.of(context).pop(),
                 onOpenChapterList: () => ChapterListSheet.show(
                   context,
                   novelId: widget.novelId,
                   currentIndex: _currentChapterIndex,
-                  onSelect: (i) => _goToChapter(i, chapters),
+                  onSelect: (i) => _jumpToChapter(i, chapters),
                 ),
               ),
             ),
@@ -255,19 +336,28 @@ class _NovelReaderPageState extends ConsumerState<NovelReaderPage>
               right: 0,
               child: ReaderBottomBar(
                 theme: theme,
-                progressLabel:
-                    '第 ${chapters.isEmpty ? 0 : effectiveIndex + 1}/${chapters.length} 章 · ${(_currentRatio() * 100).round()}%',
+                timeLabel: TimeOfDay.now().format(context),
+                overallProgressLabel: chapters.isEmpty
+                    ? ''
+                    : '全书 ${((((effectiveIndex + _currentRatio()) / chapters.length) * 100)).toStringAsFixed(1)}%',
                 chapterCount: chapters.length,
                 currentChapter: chapters.isEmpty ? 0 : effectiveIndex,
                 onPrev: (chapters.isEmpty || effectiveIndex <= 0)
                     ? null
-                    : () => _goToChapter(effectiveIndex - 1, chapters),
+                    : () => _jumpToChapter(effectiveIndex - 1, chapters),
+                onOpenChapterList: () => ChapterListSheet.show(
+                  context,
+                  novelId: widget.novelId,
+                  currentIndex: _currentChapterIndex,
+                  onSelect: (i) => _jumpToChapter(i, chapters),
+                ),
+                onToggleDayNight: _toggleDayNight,
                 onSettings: () => ReaderSettingsSheet.show(context),
                 onNext:
                     (chapters.isEmpty || effectiveIndex >= chapters.length - 1)
                         ? null
-                        : () => _goToChapter(effectiveIndex + 1, chapters),
-                onSeekChapter: (i) => _goToChapter(i, chapters),
+                        : () => _jumpToChapter(effectiveIndex + 1, chapters),
+                onSeekChapter: (i) => _jumpToChapter(i, chapters),
               ),
             ),
         ],

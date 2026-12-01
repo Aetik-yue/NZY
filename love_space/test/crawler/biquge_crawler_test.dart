@@ -21,8 +21,9 @@ class _FakeHttpClient extends AppHttpClient {
   /// 按顺序记录所有被请求过的 URL（用于断言跟随路径）
   final List<String> requestedUrls = [];
 
-  /// 记录站内搜索 POST（URL + 表单参数）
-  final List<({String url, Map<String, String> body})> requestedPosts = [];
+  /// 记录站内搜索 POST（URL + 表单参数 + 是否 GBK 编码）
+  final List<({String url, Map<String, String> body, bool gbk})>
+      requestedPosts = [];
 
   @override
   Future<String> get(String url, {Map<String, String>? headers}) async {
@@ -49,8 +50,9 @@ class _FakeHttpClient extends AppHttpClient {
     Map<String, String>? body,
     Map<String, String>? headers,
     Duration? timeoutOverride,
+    bool gbkBody = false,
   }) async {
-    requestedPosts.add((url: url, body: body ?? const {}));
+    requestedPosts.add((url: url, body: body ?? const {}, gbk: gbkBody));
     final response = _responses[url];
     if (response == null) {
       throw Exception('FakeHttpClient: 未配置响应 $url');
@@ -144,6 +146,8 @@ void main() {
       expect(http.requestedPosts, hasLength(1));
       expect(http.requestedPosts.single.url, 'https://www.bqgbb.cc/search.php');
       expect(http.requestedPosts.single.body, {'searchkey': '斗破苍穹'});
+      // jieqi 系端点要求 GBK 编码关键词（UTF-8 关键词会得到空结果）
+      expect(http.requestedPosts.single.gbk, isTrue);
       expect(http.requestedUrls, isEmpty);
     });
 
@@ -162,6 +166,79 @@ void main() {
       expect(results, hasLength(1));
       expect(http.requestedPosts, hasLength(1));
       expect(http.requestedPosts.single.body, {'s': '斗破苍穹'});
+      expect(http.requestedPosts.single.gbk, isFalse);
+    });
+
+    test('bqgecc 搜索走 GET /search/ 端点并解析卡片结果的作者', () async {
+      final http = _FakeHttpClient({
+        'https://www.bqge.cc/search/?searchkey=%E6%96%97%E7%A0%B4%E8%8B%8D%E7%A9%B9':
+            '''
+<div class="category-div">
+  <div class="commend-title"><a href="/book/44984/"><h3>斗破苍穹外传</h3></a> <span>新巫云</span></div>
+  <div class="intro">同人外传。</div>
+</div>
+''',
+      });
+      final crawler = BiqugeCrawler(
+        source: _source('bqgecc', 'https://www.bqge.cc'),
+        httpClient: http,
+        enableSearchEngineFallback: false,
+      );
+
+      final results = await crawler.search('斗破苍穹');
+
+      expect(results, hasLength(1));
+      expect(results.single.title, '斗破苍穹外传');
+      expect(results.single.author, '新巫云');
+      expect(http.requestedUrls.single, contains('/search/?searchkey='));
+      expect(http.requestedPosts, isEmpty);
+    });
+
+    test('bgq99 搜索走 GET /s 端点', () async {
+      final http = _FakeHttpClient({
+        'https://www.bgq99.cc/s?q=%E6%96%97%E7%A0%B4%E8%8B%8D%E7%A9%B9': '''
+<div class="item">
+  <a href="/book/1011134345/" title="斗破苍穹">斗破苍穹</a>
+  <div class="btm">天蚕土豆 <em>500万字</em><em>今天</em></div>
+</div>
+''',
+      });
+      final crawler = BiqugeCrawler(
+        source: _source('bgq99', 'https://www.bgq99.cc'),
+        httpClient: http,
+        enableSearchEngineFallback: false,
+      );
+
+      final results = await crawler.search('斗破苍穹');
+
+      expect(results, hasLength(1));
+      expect(results.single.title, '斗破苍穹');
+      expect(results.single.author, '天蚕土豆');
+      expect(
+          http.requestedUrls.single, startsWith('https://www.bgq99.cc/s?q='));
+    });
+
+    test('bgq99 dl-dt 卡片正确解析书名与作者', () async {
+      final http = _FakeHttpClient({
+        'https://www.bgq99.cc/s?q=%E6%96%97%E7%A0%B4%E8%8B%8D%E7%A9%B9': '''
+<div class="item"><div class="p10">
+  <div class="image"><a href="/book/1835903430/"><img src="x.jpg" alt="这个世界画风有点诡异"></a></div>
+  <dl><dt><span>那个夏天的相遇</span><a href="/book/1835903430/">这个世界画风有点诡异</a></dt>
+      <dd>宅男赵昊穿越到大元三十六年。</dd></dl>
+</div></div>
+''',
+      });
+      final crawler = BiqugeCrawler(
+        source: _source('bgq99', 'https://www.bgq99.cc'),
+        httpClient: http,
+        enableSearchEngineFallback: false,
+      );
+
+      final results = await crawler.search('斗破苍穹');
+
+      expect(results, hasLength(1));
+      expect(results.single.title, '这个世界画风有点诡异');
+      expect(results.single.author, '那个夏天的相遇');
     });
 
     test('跨源模式下站内搜索失败不会由每个源重复访问搜索引擎', () async {
@@ -175,8 +252,10 @@ void main() {
       final results = await crawler.search('不存在的小说');
 
       expect(results, isEmpty);
-      expect(http.requestedPosts, hasLength(1));
-      expect(http.requestedUrls, isEmpty);
+      // bqgecc 的搜索端点是 GET /search/?searchkey=（2026-11 实测）
+      expect(http.requestedPosts, isEmpty);
+      expect(http.requestedUrls, hasLength(1));
+      expect(http.requestedUrls.single, contains('/search/?searchkey='));
     });
 
     test('搜索引擎兜底在首个引擎命中后立即返回，不等待其他慢引擎', () async {
@@ -218,7 +297,51 @@ void main() {
 
       expect(books, hasLength(1));
       expect(books.single.title, '测试小说');
+      expect(books.single.author, '测试作者');
       expect(http.requestedUrls, [categoryUrl]);
+    });
+
+    test('分类页 li 卡片的分类徽章不会被当成作者', () async {
+      const categoryUrl = 'https://www.bgq99.cc/xuanhuan/';
+      final http = _FakeHttpClient({
+        categoryUrl: '''
+<li><a href="/book/1835903430/">这个世界画风有点诡异</a><span>玄幻</span></li>
+''',
+      });
+      final crawler = BiqugeCrawler(
+        source: _source('bgq99', 'https://www.bgq99.cc'),
+        httpClient: http,
+      );
+
+      final books = await crawler.browseCategory(1);
+
+      expect(books, hasLength(1));
+      expect(books.single.title, '这个世界画风有点诡异');
+      expect(books.single.author, isEmpty);
+    });
+
+    test('分类页 bgq99 dl-dt 卡片解析书名/作者/简介', () async {
+      const categoryUrl = 'https://www.bgq99.cc/xuanhuan/';
+      final http = _FakeHttpClient({
+        categoryUrl: '''
+<div class="item"><div class="p10">
+  <div class="image"><a href="/book/1835903430/"><img src="x.jpg" alt="这个世界画风有点诡异"></a></div>
+  <dl><dt><span>那个夏天的相遇</span><a href="/book/1835903430/">这个世界画风有点诡异</a></dt>
+      <dd>宅男赵昊穿越到大元三十六年。</dd></dl>
+</div></div>
+''',
+      });
+      final crawler = BiqugeCrawler(
+        source: _source('bgq99', 'https://www.bgq99.cc'),
+        httpClient: http,
+      );
+
+      final books = await crawler.browseCategory(1);
+
+      expect(books, hasLength(1));
+      expect(books.single.title, '这个世界画风有点诡异');
+      expect(books.single.author, '那个夏天的相遇');
+      expect(books.single.intro, contains('宅男赵昊'));
     });
 
     test('长篇目录按批请求并保持章节页顺序', () async {
@@ -247,6 +370,8 @@ void main() {
         '第1章 开始',
         '第2章 继续',
       ]);
+      // 目录页无分页导航 → 探测模式：ml_1 先抓（识别布局），随后从第 2 页
+      // 起按并发窗口批量探测，空页 ml_3 终止；ml_6 以后未配置即视为抓取失败。
       expect(http.requestedUrls, [
         detailUrl,
         'https://www.biquge2.net/book/123/ml_1.html',
@@ -254,7 +379,91 @@ void main() {
         'https://www.biquge2.net/book/123/ml_3.html',
         'https://www.biquge2.net/book/123/ml_4.html',
         'https://www.biquge2.net/book/123/ml_5.html',
+        'https://www.biquge2.net/book/123/ml_6.html',
+        'https://www.biquge2.net/book/123/ml_7.html',
+        'https://www.biquge2.net/book/123/ml_8.html',
+        'https://www.biquge2.net/book/123/ml_9.html',
       ]);
+    });
+
+    test('bqge 目录按分页导航页码精确抓取，不探测空页', () async {
+      const detailUrl = 'https://www.bqge.cc/book/123/';
+      final http = _FakeHttpClient({
+        detailUrl: '''
+<div class="info-title"><h1>测试精确分页</h1></div>
+<a href="/index/123/">查看章节目录</a>
+''',
+        'https://www.bqge.cc/index/123/': '''
+<a href="/read/123/11.html">第一章 甲</a>
+<select id="indexselect">
+  <option value="/index/123/">1 - 50章</option>
+  <option value="/index/123/2/">51 - 100章</option>
+  <option value="/index/123/3/">101 - 150章</option>
+</select>
+''',
+        'https://www.bqge.cc/index/123/2/':
+            '<a href="/read/123/12.html">第二章 乙</a>',
+        'https://www.bqge.cc/index/123/3/':
+            '<a href="/read/123/13.html">第三章 丙</a>',
+      });
+      final crawler = BiqugeCrawler(
+        source: _source('bqgecc', 'https://www.bqge.cc'),
+        httpClient: http,
+      );
+
+      final detail = await crawler.fetchBookDetail(detailUrl);
+
+      expect(detail.chapters.map((chapter) => chapter.title), [
+        '第一章 甲',
+        '第二章 乙',
+        '第三章 丙',
+      ]);
+      // 已知总页数（下拉框列出全部页码）→ 按实际页数抓取，无多余探测
+      expect(http.requestedUrls, [
+        detailUrl,
+        'https://www.bqge.cc/index/123/',
+        'https://www.bqge.cc/index/123/2/',
+        'https://www.bqge.cc/index/123/3/',
+      ]);
+    });
+
+    test('中文数字章节按章号稳定排序，源站顺序不被打乱', () async {
+      const detailUrl = 'https://www.bgq99.cc/book/123/';
+      final http = _FakeHttpClient({
+        detailUrl: '''
+<div id="info"><h1>测试中文</h1></div>
+<div class="listmain"><dl>
+  <dd><a href="/book/123/11.html">第一章 甲</a></dd>
+  <dd><a href="/book/123/12.html">第二章 乙</a></dd>
+  <dd><a href="/book/123/13.html">第十一章 丙</a></dd>
+  <dd><a href="/book/123/14.html">第十二章 丁</a></dd>
+</dl></div>
+''',
+      });
+      final crawler = BiqugeCrawler(
+        source: _source('bgq99', 'https://www.bgq99.cc'),
+        httpClient: http,
+      );
+
+      final detail = await crawler.fetchBookDetail(detailUrl);
+
+      expect(detail.chapters.map((chapter) => chapter.title), [
+        '第一章 甲',
+        '第二章 乙',
+        '第十一章 丙',
+        '第十二章 丁',
+      ]);
+      expect(http.requestedUrls, [detailUrl]);
+    });
+
+    test('章号解析支持中文数字与阿拉伯数字', () {
+      expect(BiqugeCrawler.chapterNumberOf('第12章 开始'), 12);
+      expect(BiqugeCrawler.chapterNumberOf('第12回 拜佛'), 12);
+      expect(BiqugeCrawler.chapterNumberOf('第一百九十九章 疯狂木兄弟'), 199);
+      expect(BiqugeCrawler.chapterNumberOf('第十章 笔记'), 10);
+      expect(BiqugeCrawler.chapterNumberOf('一百二十三'), null);
+      expect(BiqugeCrawler.chapterNumberOf('番外一'), null);
+      expect(BiqugeCrawler.chapterNumberOf('楔子'), null);
     });
   });
 

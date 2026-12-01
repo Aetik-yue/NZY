@@ -3,6 +3,7 @@ import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_text_styles.dart';
 import '../../../../data/models/novel_chapter.dart';
 import '../../../../data/models/reader_settings.dart';
+import 'novel_paginator.dart';
 
 /// 滚动模式阅读区渲染（纯展示 StatelessWidget）
 ///
@@ -77,24 +78,29 @@ class ReaderScrollMode extends StatelessWidget {
   }
 
   /// 按段落（`\n`）分段渲染正文，段间留 paragraphSpacing 间距
+  ///
+  /// 段落经过 formatParagraphs 加首行缩进，并两端对齐（起点/番茄式排版）。
   List<Widget> _buildParagraphs(
     String content,
     ReaderSettings settings,
     Color color,
   ) {
-    final parts = content.split('\n');
+    final parts = formatParagraphs(content).split('\n');
     return [
       for (var i = 0; i < parts.length; i++) ...[
         if (i > 0) SizedBox(height: settings.paragraphSpacing),
-        Text(
-          parts[i],
-          style: TextStyle(
-            fontSize: settings.fontSize,
-            height: settings.lineHeight,
-            color: color,
-            fontFamily: AppTextStyles.cjkFontFamily,
+        if (parts[i].isNotEmpty)
+          Text(
+            parts[i],
+            textAlign: TextAlign.justify,
+            textScaler: TextScaler.noScaling,
+            style: TextStyle(
+              fontSize: settings.fontSize,
+              height: settings.lineHeight,
+              color: color,
+              fontFamily: AppTextStyles.cjkFontFamily,
+            ),
           ),
-        ),
       ],
     ];
   }

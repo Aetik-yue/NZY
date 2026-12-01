@@ -81,6 +81,9 @@ local.properties
 # Local brainstorming visual companion sessions
 .superpowers/
 
+# ZCode local session artifacts and plans
+.zcode/
+
 # ============================================================
 # Release APK（体积大，构建产物不入库；仅保留更新日志等文本）
 # ============================================================

@@ -44,6 +44,13 @@ void main() {
     const surface = Key('mini_player_surface');
     expect(find.byKey(surface), findsOneWidget);
 
+    await tester.tap(find.byIcon(Icons.play_arrow_rounded));
+    await tester.pump();
+    expect(container.read(musicPlayerProvider).isPlaying, isTrue);
+    expect(find.byKey(surface), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.pause_rounded));
+    await tester.pump();
+
     await tester.drag(find.byKey(surface), const Offset(40, 0));
     await tester.pumpAndSettle();
     expect(container.read(musicPlayerProvider).isHidden, isFalse);

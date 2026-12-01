@@ -5,11 +5,13 @@ import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_text_styles.dart';
 import '../../../../data/providers/data_providers.dart';
 import '../../../../data/models/reader_settings.dart';
+import 'novel_paginator.dart';
 
-/// 阅读设置底部面板
+/// 阅读设置底部面板（起点式分组）
 ///
-/// 调整字号 / 行距 / 翻页模式 / 背景主题 / 常亮，改动即写回 ReaderSettings，
-/// 阅读页通过 readerSettingsProvider 自动刷新。
+/// 顶部实时预览行 + 分组调节：亮度 / 字号步进 / 行距段距 / 背景 /
+/// 翻页模式与动画 / 常亮。改动即防抖写回 ReaderSettings，阅读页通过
+/// readerSettingsProvider 自动刷新。
 class ReaderSettingsSheet extends ConsumerStatefulWidget {
   const ReaderSettingsSheet({super.key});
 
@@ -31,12 +33,17 @@ class ReaderSettingsSheet extends ConsumerStatefulWidget {
 }
 
 class _ReaderSettingsSheetState extends ConsumerState<ReaderSettingsSheet> {
+  static const double _minFontSize = 14;
+  static const double _maxFontSize = 26;
+
   double _fontSize = 18;
   double _lineHeight = 1.6;
   double _paragraphSpacing = 12;
   int _pageMode = 0;
   int _bgTheme = 0;
   bool _keepScreenOn = true;
+  double _brightness = 1.0;
+  int _animStyle = 0;
   bool _initialized = false;
   ReaderSettings? _cachedSettings;
   Timer? _debounceTimer;
@@ -52,28 +59,43 @@ class _ReaderSettingsSheetState extends ConsumerState<ReaderSettingsSheet> {
   Future<void> _flushSave() async {
     final repo = ref.read(readerSettingsRepositoryProvider);
     final current = _cachedSettings ?? await repo.getOrCreate();
-    current
+    _applyTo(current);
+    _cachedSettings = current;
+    await repo.save(current);
+  }
+
+  void _applyTo(ReaderSettings s) {
+    s
       ..fontSize = _fontSize
       ..lineHeight = _lineHeight
       ..paragraphSpacing = _paragraphSpacing
       ..pageMode = _pageMode
       ..bgTheme = _bgTheme
-      ..keepScreenOn = _keepScreenOn;
-    _cachedSettings = current;
-    await repo.save(current);
+      ..keepScreenOn = _keepScreenOn
+      ..brightness = _brightness
+      ..animStyle = _animStyle;
   }
 
   void _syncFrom(ReaderSettings? settings) {
     if (settings == null) return;
     _cachedSettings = settings;
-    _fontSize = settings.fontSize;
-    _lineHeight = settings.lineHeight;
-    // 老数据 paragraphSpacing 为 0（Isar 新增字段向前兼容），兜底为默认 12
+    // 老数据新增字段可能读出 0 或 NaN（Isar 向前兼容），兜底为有效默认值，
+    // 否则 Slider 的取值断言会抛异常把整个面板变成错误页
+    _fontSize = settings.fontSize.clamp(_minFontSize, _maxFontSize);
+    _lineHeight = settings.lineHeight.isFinite && _lineHeight >= 1.2
+        ? settings.lineHeight.clamp(1.2, 2.0)
+        : 1.6;
     _paragraphSpacing =
         settings.paragraphSpacing == 0 ? 12 : settings.paragraphSpacing;
+    _brightness = (settings.brightness.isFinite &&
+            settings.brightness >= 0.35 &&
+            settings.brightness <= 1.0)
+        ? settings.brightness
+        : 1.0;
     _pageMode = settings.pageMode;
     _bgTheme = settings.bgTheme;
     _keepScreenOn = settings.keepScreenOn;
+    _animStyle = settings.animStyle;
   }
 
   /// 保存当前设置到数据库（防抖 300ms，避免滑块拖动时频繁写 DB）
@@ -82,13 +104,7 @@ class _ReaderSettingsSheetState extends ConsumerState<ReaderSettingsSheet> {
     _debounceTimer = Timer(const Duration(milliseconds: 300), () async {
       final repo = ref.read(readerSettingsRepositoryProvider);
       final current = _cachedSettings ?? await repo.getOrCreate();
-      current
-        ..fontSize = _fontSize
-        ..lineHeight = _lineHeight
-        ..paragraphSpacing = _paragraphSpacing
-        ..pageMode = _pageMode
-        ..bgTheme = _bgTheme
-        ..keepScreenOn = _keepScreenOn;
+      _applyTo(current);
       _cachedSettings = current;
       await repo.save(current);
     });
@@ -125,24 +141,32 @@ class _ReaderSettingsSheetState extends ConsumerState<ReaderSettingsSheet> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 4),
 
-                  // 字号
-                  _buildLabel('字号 ${_fontSize.round()}'),
+                  // 实时预览（随下方调节即时刷新）
+                  _buildPreview(),
+                  const SizedBox(height: 16),
+
+                  // 亮度
+                  _buildGroupLabel('亮度'),
                   Slider(
-                    value: _fontSize,
-                    min: 16,
-                    max: 24,
-                    divisions: 8,
+                    value: _brightness,
+                    min: 0.35,
+                    max: 1.0,
+                    divisions: 13,
                     activeColor: AppColors.accentRose,
                     onChanged: (v) {
-                      setState(() => _fontSize = v);
+                      setState(() => _brightness = v);
                       _save();
                     },
                   ),
 
-                  // 行距
-                  _buildLabel('行距 ${_lineHeight.toStringAsFixed(1)}'),
+                  // 字号（A− / 值 / A+ 步进）
+                  _buildGroupLabel('字号'),
+                  _buildFontSizeStepper(),
+
+                  // 行距 / 段距
+                  _buildGroupLabel('行距 ${_lineHeight.toStringAsFixed(1)}'),
                   Slider(
                     value: _lineHeight,
                     min: 1.2,
@@ -154,9 +178,7 @@ class _ReaderSettingsSheetState extends ConsumerState<ReaderSettingsSheet> {
                       _save();
                     },
                   ),
-
-                  // 段距
-                  _buildLabel('段距 ${_paragraphSpacing.round()}'),
+                  _buildGroupLabel('段距 ${_paragraphSpacing.round()}'),
                   Slider(
                     value: _paragraphSpacing,
                     min: 8,
@@ -169,17 +191,24 @@ class _ReaderSettingsSheetState extends ConsumerState<ReaderSettingsSheet> {
                     },
                   ),
 
-                  // 翻页模式
-                  _buildLabel('翻页模式'),
+                  // 背景
+                  _buildGroupLabel('背景'),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    children: [
+                      for (var i = 0; i < 5; i++) _buildThemeSwatch(i),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // 翻页模式 + 动画
+                  _buildGroupLabel('翻页模式'),
                   const SizedBox(height: 8),
                   SegmentedButton<int>(
                     selected: {_pageMode},
-                    style: ButtonStyle(
-                      backgroundColor: WidgetStateProperty.resolveWith(
-                          (states) => states.contains(WidgetState.selected)
-                              ? AppColors.accentRose
-                              : AppColors.bgCard),
-                    ),
+                    style: _segmentStyle(),
                     segments: const [
                       ButtonSegment(value: 0, label: Text('滚动')),
                       ButtonSegment(value: 1, label: Text('翻页')),
@@ -189,20 +218,24 @@ class _ReaderSettingsSheetState extends ConsumerState<ReaderSettingsSheet> {
                       _save();
                     },
                   ),
-
-                  const SizedBox(height: 16),
-
-                  // 背景主题
-                  _buildLabel('背景主题'),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 12,
-                    children: [
-                      for (var i = 0; i < 5; i++) _buildThemeSwatch(i),
-                    ],
-                  ),
-
+                  if (_pageMode == 1) ...[
+                    const SizedBox(height: 12),
+                    _buildGroupLabel('翻页动画'),
+                    const SizedBox(height: 8),
+                    SegmentedButton<int>(
+                      selected: {_animStyle},
+                      style: _segmentStyle(),
+                      segments: const [
+                        ButtonSegment(value: 0, label: Text('平移')),
+                        ButtonSegment(value: 1, label: Text('覆盖')),
+                        ButtonSegment(value: 2, label: Text('无')),
+                      ],
+                      onSelectionChanged: (set) {
+                        setState(() => _animStyle = set.first);
+                        _save();
+                      },
+                    ),
+                  ],
                   const SizedBox(height: 16),
 
                   // 常亮
@@ -241,7 +274,122 @@ class _ReaderSettingsSheetState extends ConsumerState<ReaderSettingsSheet> {
     );
   }
 
-  Widget _buildLabel(String text) => Text(text, style: AppTextStyles.label);
+  Widget _buildGroupLabel(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Text(text, style: AppTextStyles.label),
+      );
+
+  /// 实时预览行：当前背景主题 + 当前字号/行距/缩进/对齐的示例正文
+  Widget _buildPreview() {
+    final paragraphs = formatParagraphs(
+      '这是排版预览。改动会实时生效，段落两端对齐，首行缩进两字符。',
+    ).split('\n');
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.readerBg(_bgTheme),
+        border: Border.all(color: AppColors.borderSoft),
+        borderRadius: BorderRadius.circular(AppColors.radiusSm),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < paragraphs.length; i++) ...[
+            if (i > 0) SizedBox(height: _paragraphSpacing),
+            Text(
+              paragraphs[i],
+              textAlign: TextAlign.justify,
+              style: TextStyle(
+                fontSize: _fontSize,
+                height: _lineHeight,
+                color: AppColors.readerTextOn(_bgTheme),
+                fontFamily: AppTextStyles.cjkFontFamily,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// 字号步进器：A− / 当前值 / A+（起点式）
+  Widget _buildFontSizeStepper() {
+    final canDecrease = _fontSize > _minFontSize;
+    final canIncrease = _fontSize < _maxFontSize;
+    return Row(
+      children: [
+        _fontSizeButton(
+          icon: Icons.text_decrease_rounded,
+          tooltip: '减小字号',
+          enabled: canDecrease,
+          onTap: () {
+            setState(() =>
+                _fontSize = (_fontSize - 1).clamp(_minFontSize, _maxFontSize));
+            _save();
+          },
+        ),
+        Expanded(
+          child: Center(
+            child: Text(
+              '${_fontSize.round()}',
+              style: AppTextStyles.titleMedium,
+            ),
+          ),
+        ),
+        _fontSizeButton(
+          icon: Icons.text_increase_rounded,
+          tooltip: '增大字号',
+          enabled: canIncrease,
+          onTap: () {
+            setState(() =>
+                _fontSize = (_fontSize + 1).clamp(_minFontSize, _maxFontSize));
+            _save();
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _fontSizeButton({
+    required IconData icon,
+    required String tooltip,
+    required bool enabled,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: GestureDetector(
+        onTap: enabled ? onTap : null,
+        child: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: enabled
+                  ? AppColors.accentRose
+                  : AppColors.accentRose.withValues(alpha: 0.3),
+            ),
+          ),
+          child: Icon(
+            icon,
+            size: 22,
+            color: enabled
+                ? AppColors.accentRose
+                : AppColors.accentRose.withValues(alpha: 0.3),
+          ),
+        ),
+      ),
+    );
+  }
+
+  ButtonStyle _segmentStyle() => ButtonStyle(
+        backgroundColor: WidgetStateProperty.resolveWith((states) =>
+            states.contains(WidgetState.selected)
+                ? AppColors.accentRose
+                : AppColors.bgCard),
+      );
 
   Widget _buildThemeSwatch(int index) {
     final color = AppColors.readerBg(index);

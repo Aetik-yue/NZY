@@ -176,6 +176,13 @@ class SeedService {
           ..createdAt = DateTime.now()
           ..selectors = _bqgeccSelectors);
       });
+    } else if (bqgeccSource.selectors.contains('/search.html')) {
+      // 迁移：旧配置的 POST /search.html 端点已 404（2026-11 实测），
+      // 该站站内搜索为 GET /search/?searchkey=，长期失效的根因即在此
+      bqgeccSource.selectors = _bqgeccSelectors;
+      await _isar.writeTxn(() async {
+        await _isar.novelSources.put(bqgeccSource);
+      });
     }
 
     // 扩展源：biqumo.com（base64 加密正文，xacywc.omvymw() 同型加密）
@@ -205,6 +212,22 @@ class SeedService {
           ..enabled = true
           ..createdAt = DateTime.now()
           ..selectors = _bxwxorgSelectors);
+      });
+    }
+
+    // 扩展源：bgq99.cc（2026-11 实测存活；站内搜索 GET /s?q= 可用，
+    // 详情页单页全量目录，与 BiqugeCrawler 通用解析完全兼容）
+    final bgq99Source =
+        await _isar.novelSources.where().keyEqualTo('bgq99').findFirst();
+    if (bgq99Source == null) {
+      await _isar.writeTxn(() async {
+        await _isar.novelSources.put(NovelSource()
+          ..key = 'bgq99'
+          ..name = '顶点小说（bgq99）'
+          ..baseUrl = 'https://www.bgq99.cc'
+          ..enabled = true
+          ..createdAt = DateTime.now()
+          ..selectors = _bgq99Selectors);
       });
     }
 
@@ -247,17 +270,20 @@ class SeedService {
 
   /// bqge.cc 选择器配置（明文源，章节路径 /read/{id}/{chid}.html）
   ///
+  /// 2026-11 实测：站内搜索为 GET /search/?searchkey=（旧配置的
+  /// POST /search.html 已 404）；正文容器为 article#article.content；
+  /// 完整章节目录在 /index/{bookId}/{page}/（每页 50 章）。
   /// 选择器仅作元数据记录；实际抓取由 BiqugeCrawler 的硬编码兜底选择器处理。
   static const String _bqgeccSelectors = '''
 {
-  "searchUrl": "/search.html?searchkey={keyword}",
-  "bookLinkSelector": ".result-list a, #info h1 a",
+  "searchUrl": "/search/?searchkey={keyword}",
+  "bookLinkSelector": ".category-div a[href*=\\"/book/\\"]",
   "titleSelector": "#info h1",
   "authorSelector": "#info p a",
-  "introSelector": "#intro",
-  "chapterListSelector": "#list dd a",
-  "chapterTitleSelector": ".bookname h1",
-  "chapterContentSelector": "#content"
+  "introSelector": "#intro, .info-main-intro",
+  "chapterListSelector": ".info-chapters a",
+  "chapterTitleSelector": ".reader-main h1, .bookname h1",
+  "chapterContentSelector": "article#article.content"
 }
 ''';
 
@@ -290,6 +316,23 @@ class SeedService {
   "chapterListSelector": "#list dd a, .chapter-list a",
   "chapterTitleSelector": "h1",
   "chapterContentSelector": ".word_read"
+}
+''';
+
+  /// bgq99.cc 选择器配置（明文源，#info/.listmain 单页全量目录）
+  ///
+  /// 2026-11 实测：站内搜索 GET /s?q=（UTF-8）；章节标题为中文数字
+  /// （"第一章"），排序依赖 BiqugeCrawler 的中文数字章号解析。
+  static const String _bgq99Selectors = '''
+{
+  "searchUrl": "/s?q={keyword}",
+  "bookLinkSelector": "a[href*=\\"/book/\\"]",
+  "titleSelector": "#info h1",
+  "authorSelector": "#info p a",
+  "introSelector": "#intro",
+  "chapterListSelector": ".listmain dd a",
+  "chapterTitleSelector": "h1",
+  "chapterContentSelector": "#content, .showtxt"
 }
 ''';
 }

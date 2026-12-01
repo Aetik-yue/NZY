@@ -411,10 +411,15 @@ test/
 - 更新日志 `version/<x.y.z>/更新日志.md` 三段式：功能变更 / 升级兼容性 / 验证范围
 
 ### 12.3 小说爬虫（data/crawler + CrawlRepository）
-- 多镜像源（笔趣阁系列），搜索三级降级 + 缓存；正文清洗走 `ContentCleaner`
+- 多镜像源（笔趣阁系列 + bgq99），搜索三级降级 + 缓存；正文清洗走 `ContentCleaner`
+- 搜索端点按源定制：jieqi 系 `/search.php` 必须 **GBK 编码**关键词，bqge/bgq99 为 GET + UTF-8（2026-11 实测；POST `/search.html` 已 404）
+- 章节标题支持中文数字（"第一百九十九章"），排序必须走稳定排序（`_sortChaptersStable`，Dart sort 不稳定）
+- 目录抓取优先解析分页导航得总页数（`ml_{N}.html` / `/index/{id}/{N}/`）按已知页数滑窗并发，无导航时退回"连续空页"探测
+- 源健康度（纯内存）：连续失败 ≥2 次（15 分钟内）的源在 `_orderSources` 降级到末尾
+- 阅读器空章节/本源失败时走 `fetchChapterContentFor` 跨源兜底（按书名+章号在其他启用源找回，写库仍由阅读器完成）
 - 增量更新依赖 `NovelChapter.sourceChapterId` 去重 + 章节索引规范重排
 - 任何抓取失败必须可回滚（半成品小说/章节不得残留）
-- 请求统一走 `AppHttpClient`（重试/退避/UA 轮换/GBK 检测）
+- 请求统一走 `AppHttpClient`（**按 host** 限速/重试/退避/UA 轮换/GBK 检测；默认间隔 250ms、重试 2 次）
 
 ### 12.4 游戏模块（features/games）
 - 结构：纯 Dart 模型/引擎（可测试）→ 页面 State + `Ticker` 帧循环 → `CustomPainter`
@@ -425,6 +430,8 @@ test/
 - 只扫描文件名以 `yyzm` 开头的专属录音（`MusicFilenamePolicy`）
 - 播放后端经 `AudioBackend` 抽象 + `audioBackendProvider` 注入（生产 `JustAudioBackend`，测试 `FakeAudioBackend`）
 - 权限只在打开音乐页时请求；日志不得输出本地文件路径
+- 全屏页以“唱片封套 + 相册照片轮播”为主视觉；封套、环境背景、圆形/胶囊控件统一放在 `music_player_surface.dart`，颜色走 AppColors 音乐令牌
+- 封面轮播时序与播放控制器竞态逻辑不属于纯 UI 美化范围；改动须保留“暂停冻结、切歌换照、12 秒轮播”和迷你条滑动关闭行为
 
 ---
 

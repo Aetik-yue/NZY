@@ -116,9 +116,11 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar>
                 AppColors.spacing2xs,
               ),
               decoration: BoxDecoration(
-                color: AppColors.bgCard,
+                gradient: AppColors.musicMiniGradient,
                 borderRadius: BorderRadius.circular(AppColors.radiusPill),
-                border: Border.all(color: AppColors.borderSoft),
+                border: Border.all(
+                  color: AppColors.bgCard.withValues(alpha: 0.9),
+                ),
                 boxShadow: const [
                   BoxShadow(
                     color: AppColors.shadowPink,
@@ -150,7 +152,7 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar>
                         _Cover(
                           song: song,
                           memoryPhotoPath: memoryPhotoPath,
-                          size: 40,
+                          size: 44,
                         ),
                         const SizedBox(width: AppColors.spacingSm),
                         MusicEqualizerBars(playing: state.isPlaying),
@@ -279,17 +281,30 @@ class _Cover extends StatelessWidget {
       label: path == null ? '音乐封面' : 'App 相册照片',
       child: SizedBox.square(
         dimension: size,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(AppColors.radiusSm),
-          child: path != null && File(path).existsSync()
-              ? Image.file(
-                  File(path),
-                  fit: BoxFit.cover,
-                  cacheWidth: 160,
-                  gaplessPlayback: true,
-                  errorBuilder: (_, __, ___) => artwork,
-                )
-              : artwork,
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppColors.radiusSm),
+            boxShadow: const [
+              BoxShadow(
+                color: AppColors.shadowPink,
+                blurRadius: 8,
+                offset: Offset(0, 3),
+                spreadRadius: -2,
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(AppColors.radiusSm),
+            child: path != null && File(path).existsSync()
+                ? Image.file(
+                    File(path),
+                    fit: BoxFit.cover,
+                    cacheWidth: 160,
+                    gaplessPlayback: true,
+                    errorBuilder: (_, __, ___) => artwork,
+                  )
+                : artwork,
+          ),
         ),
       ),
     );

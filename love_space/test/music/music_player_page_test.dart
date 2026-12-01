@@ -72,6 +72,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('我们的歌1'), findsOneWidget);
+    expect(find.text('1 / 2'), findsOneWidget);
     expect(find.byType(MemoryPhotoCarousel), findsOneWidget);
     expect(tester.takeException(), isNull, reason: '360×640 不应出现布局溢出');
 
@@ -221,6 +222,41 @@ void main() {
     expect(state.isHidden, isTrue);
   });
 
+  testWidgets('播放控制支持切歌与播放模式切换', (tester) async {
+    final backend = FakeAudioBackend(autoAdvance: false);
+    final container = ProviderContainer(
+      overrides: [
+        audioBackendProvider.overrideWithValue(backend),
+        musicLibraryProvider.overrideWith((ref) async => [_song(1), _song(2)]),
+        allPhotosTypedProvider.overrideWith((ref) => Stream.value([])),
+      ],
+    );
+    addTearDown(container.dispose);
+    addTearDown(backend.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: const MusicPlayerPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.skip_next_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('我们的歌2'), findsOneWidget);
+    expect(find.text('2 / 2'), findsOneWidget);
+
+    await tester.tap(find.text('顺序播放'));
+    await tester.pump();
+    expect(container.read(musicPlayerProvider).playMode, PlayMode.shuffle);
+    expect(find.text('随机播放'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('我们的歌入口打开专属播放列表标题', (tester) async {
     final backend = FakeAudioBackend();
     final container = ProviderContainer(
@@ -244,7 +280,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('我们的歌'));
+    await tester.tap(find.textContaining('我们的歌 ·'));
     await tester.pumpAndSettle();
 
     expect(find.text('我们的歌（2 首）'), findsOneWidget);

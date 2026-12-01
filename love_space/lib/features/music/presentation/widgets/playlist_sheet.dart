@@ -54,10 +54,22 @@ class PlaylistSheet extends ConsumerWidget {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.all(16),
-          child: Text(
-            '我们的歌（${songs.length} 首）',
-            style: AppTextStyles.titleMedium,
+          padding: const EdgeInsets.fromLTRB(
+            AppColors.spacingXl,
+            AppColors.spacingMd,
+            AppColors.spacingXl,
+            AppColors.spacingXs,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '我们的歌（${songs.length} 首）',
+                style: AppTextStyles.titleMedium,
+              ),
+              const SizedBox(height: AppColors.spacing2xs),
+              Text('每一段声音，都是我们的回忆', style: AppTextStyles.caption),
+            ],
           ),
         ),
         Expanded(
@@ -70,48 +82,75 @@ class PlaylistSheet extends ConsumerWidget {
                 )
               : ListView.builder(
                   controller: scrollController,
+                  padding: const EdgeInsets.fromLTRB(
+                    AppColors.spacingMd,
+                    AppColors.spacingXs,
+                    AppColors.spacingMd,
+                    AppColors.spacingXl,
+                  ),
                   itemCount: songs.length,
                   itemBuilder: (_, i) {
                     final s = songs[i];
                     final isCurrent = i == state.currentIndex;
-                    return ListTile(
-                      minLeadingWidth: 48,
-                      leading: _PlaylistCover(
-                        song: s,
-                        isCurrent: isCurrent,
-                        isPlaying: state.isPlaying,
+                    return Padding(
+                      padding:
+                          const EdgeInsets.only(bottom: AppColors.spacingXs),
+                      child: Material(
+                        color: isCurrent
+                            ? AppColors.bgBlush
+                            : AppColors.bgCard.withValues(alpha: 0.7),
+                        borderRadius: BorderRadius.circular(AppColors.radiusMd),
+                        clipBehavior: Clip.antiAlias,
+                        child: ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: AppColors.spacingSm,
+                            vertical: AppColors.spacing2xs,
+                          ),
+                          minLeadingWidth: 48,
+                          leading: _PlaylistCover(
+                            song: s,
+                            isCurrent: isCurrent,
+                            isPlaying: state.isPlaying,
+                          ),
+                          title: Text(
+                            s.title,
+                            style: isCurrent
+                                ? AppTextStyles.body.copyWith(
+                                    color: AppColors.accentRose,
+                                    fontWeight: FontWeight.w600,
+                                  )
+                                : AppTextStyles.body,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            '${s.artist} · ${_fmt(s.duration)}',
+                            style: AppTextStyles.caption,
+                            maxLines: 1,
+                          ),
+                          trailing: isCurrent
+                              ? const Icon(Icons.graphic_eq_rounded,
+                                  color: AppColors.accentRose, size: 22)
+                              : null,
+                          onTap: () async {
+                            try {
+                              await ref
+                                  .read(musicPlayerProvider.notifier)
+                                  .selectSong(i);
+                            } on MusicPlaybackException {
+                              // 播放失败已自动跳下一首，仅提示当前曲目无法播放
+                              if (context.mounted) {
+                                AppSnackbar.show(context,
+                                    MusicPlaybackException.feedbackMessage);
+                              }
+                            } catch (_) {
+                              if (context.mounted) {
+                                AppSnackbar.show(context, '播放失败');
+                              }
+                            }
+                          },
+                        ),
                       ),
-                      title: Text(
-                        s.title,
-                        style: isCurrent
-                            ? AppTextStyles.body
-                                .copyWith(color: AppColors.accentRose)
-                            : AppTextStyles.body,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Text(
-                        '${s.artist} · ${_fmt(s.duration)}',
-                        style: AppTextStyles.caption,
-                        maxLines: 1,
-                      ),
-                      onTap: () async {
-                        try {
-                          await ref
-                              .read(musicPlayerProvider.notifier)
-                              .selectSong(i);
-                        } on MusicPlaybackException {
-                          // 播放失败已自动跳下一首，仅提示当前曲目无法播放
-                          if (context.mounted) {
-                            AppSnackbar.show(context,
-                                MusicPlaybackException.feedbackMessage);
-                          }
-                        } catch (_) {
-                          if (context.mounted) {
-                            AppSnackbar.show(context, '播放失败');
-                          }
-                        }
-                      },
                     );
                   },
                 ),
